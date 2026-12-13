@@ -20,8 +20,11 @@ On Linux/macOS, launch `bin/Shadows/Reflective_Shadow_Mapping`.
 
 | Key | Action |
 | --- | --- |
-| WASD / Q E | Move / down and up |
-| Hold right mouse / wheel | Look around / zoom |
+| Alt + left mouse | Orbit camera |
+| Alt + middle mouse | Pan camera |
+| Alt + right mouse | Dolly camera |
+| Mouse wheel | Zoom camera |
+| F2 | Switch to fullscreen |
 | R | Reset camera |
 | T | Combined / direct only / indirect only |
 | Space | Toggle direct shadows |

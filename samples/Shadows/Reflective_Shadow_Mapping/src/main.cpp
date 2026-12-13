@@ -36,12 +36,12 @@ Camera camera({-9, 6, 13}, {0, 1, 0}, -56, -18);
 GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Object> objects;
 double lastMouseX = 0, lastMouseY = 0;
-bool dragging = false;
+int dragButton = -1;
 int mode = 0, sampleIndex = 1, resolutionIndex = 1, attachment = 3;
 bool shadows = true, panels = true, alternateLight = false;
 float radius = 0.35f, gain = 1.0f;
 
-void processInput(GLFWwindow *window, float dt);
+void processInput(GLFWwindow *window);
 void mouseCallback(GLFWwindow *window, double x, double y);
 void scrollCallback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 size, glm::vec3 color, float yaw = 0);
@@ -73,8 +73,9 @@ int main()
         glfwSetScrollCallback(window, scrollCallback);
         icon(window);
         std::cout << "OpenGL: " << glGetString(GL_VERSION) << " | " << glGetString(GL_RENDERER) << '\n';
-        sample_help::initialize(window, {{"Esc", "Exit sample"}, {"WASD / Q E", "Move / down and up"},
-            {"Hold RMB / wheel", "Look around / zoom"}, {"R", "Reset camera"},
+        sample_help::initialize(window, {{"Esc", "Exit sample"}, {"F2", "Switch to fullscreen"},
+            {"Alt + LMB", "Orbit camera"}, {"Alt + MMB", "Pan camera"},
+            {"Alt + RMB", "Dolly camera"}, {"Mouse wheel", "Zoom camera"}, {"R", "Reset camera"},
             {"T", "Combined / direct only / indirect only"}, {"Space", "Toggle direct shadows"},
             {"N", "Gather samples: 16 / 64 / 128"}, {"M", "RSM resolution: 128 / 256 / 512"},
             {"[ / ]", "Decrease / increase gather radius"}, {"- / =", "Decrease / increase indirect gain"},
@@ -174,7 +175,7 @@ int main()
         int allocatedSize = 0, uploadedSamples = 0;
         const char *modes[] = {"DIRECT + RSM BOUNCE", "DIRECT ONLY", "INDIRECT ONLY"};
         const char *attachments[] = {"Depth (near = white)", "World position (remapped)", "World normal (remapped)", "Reflected flux / texel area"};
-        double previous = glfwGetTime(), nextTitle = 0;
+        double nextTitle = 0;
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         // The scene shader performs the display conversion itself.
@@ -183,10 +184,8 @@ int main()
 
         while (!glfwWindowShouldClose(window))
         {
+            processInput(window);
             const double now = glfwGetTime();
-            const float dt = static_cast<float>(std::min(0.1, now - previous));
-            previous = now;
-            processInput(window, dt);
 
             int width = 0, height = 0;
             glfwGetFramebufferSize(window, &width, &height);
@@ -427,16 +426,21 @@ int main()
 
 namespace
 {
-void processInput(GLFWwindow *window, float dt)
+void processInput(GLFWwindow *window)
 {
     sample_input::poll(window);
-    if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, dt * 5);
-    if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, dt * 5);
-    if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, dt * 5);
-    if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, dt * 5);
-    if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= dt * 5;
-    if (sample_input::down[GLFW_KEY_E]) camera.Position.y += dt * 5;
-    if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({-9,6,13}, {0,1,0}, -56,-18);
+    if (sample_input::pressed[GLFW_KEY_F2] && !glfwGetWindowMonitor(window))
+    {
+        GLFWmonitor *monitor = glfwGetPrimaryMonitor();
+        const GLFWvidmode *videoMode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        if (videoMode)
+            glfwSetWindowMonitor(window, monitor, 0, 0, videoMode->width, videoMode->height, videoMode->refreshRate);
+    }
+    if (sample_input::pressed[GLFW_KEY_R])
+    {
+        camera = Camera({-9,6,13}, {0,1,0}, -56,-18);
+        dragButton = -1;
+    }
     if (sample_input::pressed[GLFW_KEY_T]) mode = (mode + 1) % 3;
     if (sample_input::pressed[GLFW_KEY_SPACE]) shadows = !shadows;
     if (sample_input::pressed[GLFW_KEY_N]) sampleIndex = (sampleIndex + 1) % 3;
@@ -452,10 +456,27 @@ void processInput(GLFWwindow *window, float dt)
 
 void mouseCallback(GLFWwindow *window, double x, double y)
 {
-    const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-    if (down && dragging)
-        camera.ProcessMouseMovement(static_cast<float>(x-lastMouseX), static_cast<float>(lastMouseY-y));
-    dragging = down;
+    const bool alt = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS
+                  || glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+    int button = -1;
+    if (alt)
+        for (int candidate : {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_MOUSE_BUTTON_RIGHT})
+            if (glfwGetMouseButton(window, candidate) == GLFW_PRESS) { button = candidate; break; }
+
+    // Start each gesture at the current cursor position, including button changes.
+    if (button != -1 && button == dragButton)
+    {
+        const float dx = static_cast<float>(x - lastMouseX);
+        const float dy = static_cast<float>(lastMouseY - y);
+        if (button == GLFW_MOUSE_BUTTON_LEFT) camera.rotate(dx, dy);
+        else if (button == GLFW_MOUSE_BUTTON_MIDDLE)
+        {
+            camera.translate(LEFT, dx * 0.05f);
+            camera.translate(DOWN, dy * 0.05f);
+        }
+        else camera.translate(FORWARD, dx * 0.05f);
+    }
+    dragButton = button;
     lastMouseX = x;
     lastMouseY = y;
 }
