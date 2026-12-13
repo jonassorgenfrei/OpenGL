@@ -119,7 +119,8 @@ Approximates ambient occlusion from the visible positions and normals in a G-buf
 A sampling kernel tests nearby positions to estimate how much surrounding geometry blocks ambient light.
 A small noise texture varies the sampling orientation across the screen.
 An optional blur pass smooths the occlusion result before the final lighting composition.
-B toggles blur, D shows debug output, and Q or E changes the sample radius.
+B toggles blur and D shows debug output. Q or E changes the LearnOpenGL sample
+radius or the OGLDev depth-range rejection threshold.
 I cycles between LearnOpenGL hemisphere sampling, OGLDev with stored positions,
 and OGLDev with depth reconstruction (the default, based on tutorial 46).
 The LearnOpenGL path also offers Hammersley sampling through the N key.

@@ -58,6 +58,8 @@ bool blur = false;
 bool hammersley = false;
 
 float radius = 0.5f;
+// OGLDev uses a fixed spatial kernel and a separate depth-range rejection threshold.
+float oglDepthRange = 1.5f;
 /* Use I to switch between LearnOpenGL and OGLDev implementations at runtime. */
 SSAOImplementation implementation = SSAOImplementation::OGLDevDepth;
 const char* implementationNames[] = {
@@ -142,7 +144,7 @@ int main()
         {"B", "Toggle blur"},
         {"D", "Toggle grayscale AO view"},
         {"N", "Toggle Hammersley (LearnOpenGL)"},
-        {"Q / E", "Adjust sample radius"}
+        {"Q / E", "Adjust radius / OGLDev depth range"}
     });
     // configure global OpenGL state
     // -----------------------------
@@ -202,8 +204,9 @@ int main()
         // Ambient occlusion result --> single grayscale value
         // we only need a single GL_RED component
         glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RED, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        // OGLDev's blur uses half-texel offsets, which require linear filtering.
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, aoTextures[i], 0);
@@ -242,7 +245,7 @@ int main()
         scale = lerp(0.1f, 1.0f, scale * scale);
         ssaoKernel.push_back(sample * scale);
 
-        // ogldev: a sphere kernel uses both positive and negative z directions.
+        // ogldev: the unnormalized 3D kernel uses both positive and negative z directions.
         glm::vec3 sphereSample(randomFloats(generator) * 2.0f - 1.0f,
                                randomFloats(generator) * 2.0f - 1.0f,
                                randomFloats(generator) * 2.0f - 1.0f);
@@ -391,7 +394,7 @@ int main()
         else
         {
             ssao.setBool("gReconstructPosition", depthOnly);
-            ssao.setFloat("gSampleRad", radius);
+            ssao.setFloat("gSampleRad", oglDepthRange);
             ssao.setFloat("gAspectRatio", float(SCR_WIDTH) / SCR_HEIGHT);
             ssao.setFloat("gTanHalfFOV", std::tan(glm::radians(camera.Zoom) * 0.5f));
             bindTexture(0, gBuffer.position);
@@ -669,10 +672,11 @@ void processInput(GLFWwindow *window)
 		n_pressed = false;
 	}
 
+    float& sampleRange = implementation == SSAOImplementation::LearnOpenGL ? radius : oglDepthRange;
     if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
-        radius = std::max(0.0f, radius - deltaTime * 0.5f);
+        sampleRange = std::max(0.0f, sampleRange - deltaTime * 0.5f);
     else if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
-        radius += deltaTime * 0.5f;
+        sampleRange += deltaTime * 0.5f;
 
 }
 

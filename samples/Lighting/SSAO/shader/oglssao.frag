@@ -11,7 +11,6 @@ uniform float gSampleRad;
 uniform mat4 projection;
 
 const int MAX_KERNEL_SIZE = 64;
-const float bias = 0.025;
 uniform vec3 gKernel[MAX_KERNEL_SIZE];
 
 // GLM's right-handed projection has clip.w = -view.z. Convert stored [0,1]
@@ -39,22 +38,28 @@ void main()
         pos = texture(gPositionMap, TexCoord).xyz;
 
     float occlusion = 0.0;
+    int validSamples = 0;
     for (int i = 0; i < MAX_KERNEL_SIZE; ++i)
     {
-        vec3 samplePos = pos + gKernel[i] * gSampleRad;
+        // OGLDev's kernel already contains the spatial offsets. gSampleRad is
+        // only the depth-range rejection threshold, not a kernel scale.
+        vec3 samplePos = pos + gKernel[i];
         vec4 offset = projection * vec4(samplePos, 1.0);
         if (offset.w <= 0.0)
             continue;
         vec2 coords = offset.xy / offset.w * 0.5 + 0.5;
         if (any(lessThan(coords, vec2(0.0))) || any(greaterThan(coords, vec2(1.0))))
             continue;
+        ++validSamples;
         if (texture(gDepthMap, coords).r >= 1.0)
             continue;
         float sampleDepth = gReconstructPosition ? CalcViewZ(coords) : texture(gPositionMap, coords).z;
         // Visible surfaces closer to the camera have a larger (less negative) Z.
         if (abs(pos.z - sampleDepth) < gSampleRad)
-            occlusion += step(samplePos.z + bias, sampleDepth);
+            occlusion += step(samplePos.z, sampleDepth);
     }
-    float visibility = 1.0 - occlusion / float(MAX_KERNEL_SIZE);
+    // Off-screen samples contain no visibility information. Exclude them from
+    // both the sum and divisor instead of treating them as fully visible.
+    float visibility = validSamples > 0 ? 1.0 - occlusion / float(validSamples) : 1.0;
     FragColor = visibility * visibility;
 }
