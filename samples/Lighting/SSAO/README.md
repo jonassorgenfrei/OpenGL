@@ -4,8 +4,9 @@ Run the `SSAO` target. It starts with LearnOpenGL hemisphere sampling and blur e
 **I** cycles through LearnOpenGL, OGLDev stored positions, and OGLDev depth reconstruction.
 The live panel shows current settings. The window is resizable; **F2** toggles fullscreen.
 
-OGLDev is a reference comparison: its full 3D kernel and squared visibility darken
-flat surfaces. LearnOpenGL avoids this self-occlusion with a normal-oriented hemisphere.
+**F** toggles OGLDev's flat-surface fix (enabled by default): normals reconstructed
+from positions/depth orient samples into the visible hemisphere, with linear visibility.
+With F off, the original full 3D kernel and squared visibility darken flat surfaces.
 Use **L** for shared lighting/materials, or **D** to compare the AO buffers directly.
 
 ## Controls
@@ -20,6 +21,7 @@ Use **L** for shared lighting/materials, or **D** to compare the AO buffers dire
 | D | Toggle grayscale AO view |
 | L | Toggle shared / tutorial lighting |
 | N | Toggle Hammersley sampling (LearnOpenGL extension) |
+| F | Toggle OGLDev flat-surface correction / original reference |
 | Alt + left / middle / right drag | Orbit / pan / dolly |
 | Mouse wheel | Zoom |
 | H | Show keyboard help |

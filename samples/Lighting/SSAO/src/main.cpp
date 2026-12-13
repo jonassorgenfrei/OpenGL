@@ -60,11 +60,13 @@ bool a_pressed = false;
 bool d_pressed = false;
 bool b_pressed = false;
 bool n_pressed = false;
+bool f_pressed = false;
 
 bool debug = false;
 bool blur = true;
 bool hammersley = false;
 bool sharedLighting = false;
+bool oglSelfOcclusionFix = true;
 
 float radius = 0.5f;
 // OGLDev uses a fixed spatial kernel and a separate depth-range rejection threshold.
@@ -72,7 +74,7 @@ float oglDepthRange = 1.5f;
 /* Use I to switch between LearnOpenGL and OGLDev implementations at runtime. */
 SSAOImplementation implementation = SSAOImplementation::LearnOpenGL;
 const char* implementationNames[] = {
-    "LearnOpenGL hemisphere", "OGLDev stored position (reference)", "OGLDev depth reconstruction (reference)"
+    "LearnOpenGL hemisphere", "OGLDev stored position", "OGLDev depth reconstruction"
 };
 
 // camera
@@ -117,8 +119,11 @@ std::vector<std::string> statusLines(GLFWwindow* window)
             + " | A: " + lightingModes[lightingMode],
         std::string("N: Hammersley ") + (hammersley ? "ON" : "OFF") + (learn ? "" : " (LearnOpenGL only)")
             + " | FOV: " + number(camera.Zoom, 1) + " deg | samples: " + std::to_string(KERNEL_SIZE),
+        std::string("F: OGLDev flat-surface fix ") + (oglSelfOcclusionFix ? "ON" : "OFF")
+            + (learn ? " (OGLDev only)" : ""),
         learn ? "Kernel: normal-oriented hemisphere | bias: 0.025 | visibility power: 1"
-              : "Kernel: reference 3D (flat-wall self-occlusion) | bias: 0.000 | power: 2",
+              : (oglSelfOcclusionFix ? "Kernel: reconstructed-normal hemisphere | bias: 0.025 + pixel tolerance | power: 1"
+                                     : "Kernel: reference 3D (flat-wall self-occlusion) | bias: 0.000 | power: 2"),
         std::string("L: ") + (sharedLighting ? "Shared: albedo 0.95 | ambient 0.30 | diffuse 0.50 | specular 0.10"
             : (learn ? "Tutorial lighting: blue point light, albedo 0.95"
                      : "Tutorial lighting: directional light, textured materials"))
@@ -216,6 +221,7 @@ int main()
         {"B", "Toggle blur"},
         {"D", "Toggle grayscale AO view"},
         {"N", "Toggle Hammersley (LearnOpenGL)"},
+        {"F", "Toggle OGLDev flat-surface fix"},
         {"Q / E", "Adjust radius / OGLDev depth range"}
     });
     // configure global OpenGL state
@@ -406,11 +412,15 @@ int main()
     camera.rotate(0, -45 * 10);
 
     auto updateTitle = [&]() {
-        std::string title = std::string("SSAO - ") + implementationNames[static_cast<int>(implementation)] + " (I: implementation, H: help)";
+        std::string title = std::string("SSAO - ") + implementationNames[static_cast<int>(implementation)];
+        if (implementation != SSAOImplementation::LearnOpenGL)
+            title += oglSelfOcclusionFix ? " - hemisphere fix" : " - reference";
+        title += " (I: implementation, H: help)";
         glfwSetWindowTitle(window, title.c_str());
         std::cout << title << std::endl;
     };
     updateTitle();
+    bool titleFix = oglSelfOcclusionFix;
     auto bindTexture = [](int unit, GLuint texture) {
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -446,8 +456,11 @@ int main()
             renderWidth = framebufferWidth;
             renderHeight = framebufferHeight;
             bufferImplementation = implementation;
-            if (implementationChanged)
-                updateTitle();
+        }
+        if (implementationChanged || titleFix != oglSelfOcclusionFix)
+        {
+            updateTitle();
+            titleFix = oglSelfOcclusionFix;
         }
         glViewport(0, 0, renderWidth, renderHeight);
         const bool learn = implementation == SSAOImplementation::LearnOpenGL;
@@ -492,6 +505,7 @@ int main()
         else
         {
             ssao.setBool("gReconstructPosition", depthOnly);
+            ssao.setBool("gFixSelfOcclusion", oglSelfOcclusionFix);
             ssao.setFloat("gSampleRad", oglDepthRange);
             ssao.setFloat("gAspectRatio", float(renderWidth) / renderHeight);
             ssao.setFloat("gTanHalfFOV", std::tan(glm::radians(camera.Zoom) * 0.5f));
@@ -748,6 +762,14 @@ void processInput(GLFWwindow *window)
     {
         sharedLighting = !sharedLighting;
         l_pressed = false;
+    }
+
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS)
+        f_pressed = true;
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_RELEASE && f_pressed)
+    {
+        oglSelfOcclusionFix = !oglSelfOcclusionFix;
+        f_pressed = false;
     }
 
 	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {

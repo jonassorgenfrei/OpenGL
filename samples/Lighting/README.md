@@ -116,6 +116,7 @@ The example contrasts texture-coordinate displacement with actually adding mesh 
 ## [SSAO](SSAO/)
 
 Approximates ambient occlusion using LearnOpenGL hemisphere sampling by default.
-I cycles to the OGLDev reference modes; L uses shared lighting for comparison.
+I cycles to the OGLDev variants; L uses shared lighting for comparison.
+F toggles the OGLDev correction for flat-surface self-occlusion.
 The live panel shows current values, and F2 toggles fullscreen in the resizable window.
 See [controls and references](SSAO/README.md).
