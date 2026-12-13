@@ -46,6 +46,11 @@ void renderCube();
 // settings
 const unsigned int SCR_WIDTH = 1280;
 const unsigned int SCR_HEIGHT = 720;
+// Render targets follow framebuffer pixels, which can differ from window size on high-DPI displays.
+int framebufferWidth = SCR_WIDTH, framebufferHeight = SCR_HEIGHT;
+int windowedX = 0, windowedY = 0;
+int windowedWidth = SCR_WIDTH, windowedHeight = SCR_HEIGHT;
+bool fullscreenKeyPressed = false;
 
 int lightingMode = 0;
 
@@ -93,7 +98,7 @@ float lerp(float a, float b, float f)
 	return a + f * (b - a);
 }
 
-std::vector<std::string> statusLines()
+std::vector<std::string> statusLines(GLFWwindow* window)
 {
     const bool learn = implementation == SSAOImplementation::LearnOpenGL;
     auto number = [](float value, int precision = 3) {
@@ -104,6 +109,8 @@ std::vector<std::string> statusLines()
     const char* lightingModes[] = {"Lit + AO", "Lit without AO", "AO only"};
     return {
         std::string("I: ") + implementationNames[static_cast<int>(implementation)],
+        std::string("F2: ") + (glfwGetWindowMonitor(window) ? "Fullscreen" : "Windowed")
+            + " | framebuffer: " + std::to_string(framebufferWidth) + " x " + std::to_string(framebufferHeight),
         std::string("Q/E: ") + (learn ? "radius " : "depth range ") + number(learn ? radius : oglDepthRange)
             + (learn ? " | saved OGLDev depth range: " : " | saved LearnOpenGL radius: ") + number(learn ? oglDepthRange : radius),
         std::string("B: blur ") + (blur ? "ON" : "OFF") + " | D: AO view " + (debug ? "ON" : "OFF")
@@ -118,6 +125,40 @@ std::vector<std::string> statusLines()
     };
 }
 
+void toggleFullscreen(GLFWwindow* window)
+{
+    if (glfwGetWindowMonitor(window))
+        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, GLFW_DONT_CARE);
+    else
+    {
+        glfwGetWindowPos(window, &windowedX, &windowedY);
+        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        int monitorCount = 0, bestOverlap = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
+        // Prefer the monitor containing most of the window, including on multi-monitor desktops.
+        for (int i = 0; i < monitorCount; ++i)
+        {
+            int x, y, width, height;
+            glfwGetMonitorWorkarea(monitors[i], &x, &y, &width, &height);
+            const int overlapWidth = std::max(0, std::min(windowedX + windowedWidth, x + width) - std::max(windowedX, x));
+            const int overlapHeight = std::max(0, std::min(windowedY + windowedHeight, y + height) - std::max(windowedY, y));
+            const int overlap = overlapWidth * overlapHeight;
+            if (overlap > bestOverlap)
+            {
+                monitor = monitors[i];
+                bestOverlap = overlap;
+            }
+        }
+        const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        if (mode)
+            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        else
+            std::cout << "Failed to enter fullscreen: no monitor video mode available" << std::endl;
+    }
+    firstMouse = true;
+}
+
 int main()
 {
     // glfw: initialize and configure
@@ -130,7 +171,7 @@ int main()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_RESIZABLE, GL_FALSE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 #ifdef __APPLE__
     // A core-profile context on macOS requires forward compatibility.
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
@@ -164,6 +205,7 @@ int main()
     icon(window);
     sample_help::initialize(window, {
         {"Esc", "Exit sample"},
+        {"F2", "Toggle fullscreen / windowed"},
         {"Alt + LMB", "Orbit camera"},
         {"Alt + MMB", "Pan camera"},
         {"Alt + RMB", "Dolly camera"},
@@ -180,7 +222,8 @@ int main()
     // -----------------------------
     /* DEPTH BUFFER */
     glEnable(GL_DEPTH_TEST);
-    glViewport(0, 0, SCR_WIDTH, SCR_HEIGHT);
+    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
 
     // build and compile our shader program
     // ------------------------------------
@@ -210,8 +253,10 @@ int main()
     // configure g-buffer framebuffer
     // ------------------------------
     // Attachment setup and completeness checks are in SSAOGBuffer::initialize.
+    int renderWidth = std::max(framebufferWidth, 1);
+    int renderHeight = std::max(framebufferHeight, 1);
     SSAOGBuffer gBuffer;
-    if (!gBuffer.initialize(SCR_WIDTH, SCR_HEIGHT, implementation))
+    if (!gBuffer.initialize(renderWidth, renderHeight, implementation))
     {
         gBuffer.release();
         sample_help::shutdown();
@@ -226,32 +271,40 @@ int main()
     GLuint aoFramebuffers[2], aoTextures[2];
     glGenFramebuffers(2, aoFramebuffers);
     glGenTextures(2, aoTextures);
-    for (int i = 0; i < 2; ++i)
-    {
-        glBindFramebuffer(GL_FRAMEBUFFER, aoFramebuffers[i]);
-        glBindTexture(GL_TEXTURE_2D, aoTextures[i]);
-        // SSAO color buffer
-        // Ambient occlusion result --> single grayscale value
-        // we only need a single GL_RED component
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RED, GL_FLOAT, nullptr);
-        // OGLDev's blur uses half-texel offsets, which require linear filtering.
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, aoTextures[i], 0);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    auto resizeAOBuffers = [&](int width, int height) {
+        for (int i = 0; i < 2; ++i)
         {
-            std::cout << (i == 0 ? "SSAO Framebuffer not complete!" : "SSAO Blur Framebuffer not complete!") << std::endl;
-            gBuffer.release();
-            glDeleteFramebuffers(2, aoFramebuffers);
-            glDeleteTextures(2, aoTextures);
-            sample_help::shutdown();
-            glfwTerminate();
-            return -1;
+            glBindFramebuffer(GL_FRAMEBUFFER, aoFramebuffers[i]);
+            glBindTexture(GL_TEXTURE_2D, aoTextures[i]);
+            // SSAO color buffer
+            // Ambient occlusion result --> single grayscale value
+            // we only need a single GL_RED component
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+            // OGLDev's blur uses half-texel offsets, which require linear filtering.
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, aoTextures[i], 0);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            {
+                std::cout << (i == 0 ? "SSAO Framebuffer not complete!" : "SSAO Blur Framebuffer not complete!") << std::endl;
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                return false;
+            }
         }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return true;
+    };
+    if (!resizeAOBuffers(renderWidth, renderHeight))
+    {
+        gBuffer.release();
+        glDeleteFramebuffers(2, aoFramebuffers);
+        glDeleteTextures(2, aoTextures);
+        sample_help::shutdown();
+        glfwTerminate();
+        return -1;
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
     // generate sample kernel
     // ----------------------
@@ -339,7 +392,7 @@ int main()
     // above those material slots so the AO map survives mesh rendering.
     lightingOGLDev.setInt("gAOMap", 15);
     lightingOGLDev.setVec3("gConstantAlbedo", glm::vec3(0.95f));
-    lightingOGLDev.setVec2("gScreenSize", glm::vec2(SCR_WIDTH, SCR_HEIGHT));
+    lightingOGLDev.setVec2("gScreenSize", glm::vec2(renderWidth, renderHeight));
     // lighting info
     // -------------
     /* LIGHTING */
@@ -373,21 +426,35 @@ int main()
         lastFrame = currentFrame;
         // Check and call events
         processInput(window);
-        if (bufferImplementation != implementation)
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        if (framebufferWidth <= 0 || framebufferHeight <= 0)
         {
-            if (!gBuffer.initialize(SCR_WIDTH, SCR_HEIGHT, implementation))
+            // No rendering, allocations, or aspect-ratio division while minimized.
+            glfwWaitEventsTimeout(0.1);
+            continue;
+        }
+        const bool resized = framebufferWidth != renderWidth || framebufferHeight != renderHeight;
+        const bool implementationChanged = bufferImplementation != implementation;
+        if (resized || implementationChanged)
+        {
+            if (!gBuffer.initialize(framebufferWidth, framebufferHeight, implementation)
+                || (resized && !resizeAOBuffers(framebufferWidth, framebufferHeight)))
             {
                 framebufferFailed = true;
                 break;
             }
+            renderWidth = framebufferWidth;
+            renderHeight = framebufferHeight;
             bufferImplementation = implementation;
-            updateTitle();
+            if (implementationChanged)
+                updateTitle();
         }
+        glViewport(0, 0, renderWidth, renderHeight);
         const bool learn = implementation == SSAOImplementation::LearnOpenGL;
         const bool depthOnly = implementation == SSAOImplementation::OGLDevDepth;
         // camera
         // ------
-        glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), float(SCR_WIDTH) / SCR_HEIGHT, 0.1f, 500.0f);
+        glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), float(renderWidth) / renderHeight, 0.1f, 500.0f);
         glm::mat4 view = camera.GetViewMatrix();
 
         // render
@@ -426,7 +493,7 @@ int main()
         {
             ssao.setBool("gReconstructPosition", depthOnly);
             ssao.setFloat("gSampleRad", oglDepthRange);
-            ssao.setFloat("gAspectRatio", float(SCR_WIDTH) / SCR_HEIGHT);
+            ssao.setFloat("gAspectRatio", float(renderWidth) / renderHeight);
             ssao.setFloat("gTanHalfFOV", std::tan(glm::radians(camera.Zoom) * 0.5f));
             bindTexture(0, gBuffer.position);
             bindTexture(1, gBuffer.depth);
@@ -485,6 +552,7 @@ int main()
             lightingOGLDev.setMat4("projection", projection);
             lightingOGLDev.setMat4("view", view);
             lightingOGLDev.setInt("gShaderType", lightingMode);
+            lightingOGLDev.setVec2("gScreenSize", glm::vec2(renderWidth, renderHeight));
             lightingOGLDev.setBool("gUseConstantAlbedo", sharedLighting);
             // Keep the shared white material below clipping while preserving
             // the tutorial's original light intensities in reference mode.
@@ -497,7 +565,7 @@ int main()
         }
         // glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
         // -------------------------------------------------------------------------------
-        sample_help::render(0, statusLines());
+        sample_help::render(0, statusLines(window));
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
@@ -660,7 +728,11 @@ void processInput(GLFWwindow *window)
 	if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, true);
 
-    // Fullscreen switching remains disabled because the SSAO buffers use a fixed screen size.
+    const bool fullscreenDown = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
+    if (fullscreenDown && !fullscreenKeyPressed)
+        toggleFullscreen(window);
+    fullscreenKeyPressed = fullscreenDown;
+
     if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS)
         i_pressed = true;
     if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE && i_pressed)
@@ -830,7 +902,9 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
 	// make sure the viewport matches the new window dimensions; note that width and 
 	// height will be significantly larger than specified on retina displays.
-	glViewport(0, 0, width, height);
+	// Render targets and viewport are resized together at the start of the next frame.
+	framebufferWidth = width;
+	framebufferHeight = height;
 }
 
 // utility function for loading a 2D texture from file

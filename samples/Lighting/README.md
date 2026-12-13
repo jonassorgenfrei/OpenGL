@@ -127,4 +127,5 @@ The LearnOpenGL path also offers Hammersley sampling through the N key.
 A cycles lighting with AO, lighting without AO, and the grayscale AO texture.
 The live settings panel shows both saved parameter values and the active toggles.
 L enables shared lighting and a constant material for comparing the AO methods.
+The window is resizable; F2 toggles fullscreen and restores the previous window bounds.
 See the [SSAO notes](SSAO/README.md) for the pipeline and implementation details.

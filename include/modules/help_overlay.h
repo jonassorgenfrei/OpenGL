@@ -93,7 +93,7 @@ public:
 		int width = 0;
 		int height = 0;
 		glfwGetFramebufferSize(window_, &width, &height);
-		if (width <= 0 || height <= 0)
+		if (width < 48 || height <= 0)
 			return;
 		topInset = std::max(0, topInset);
 		if (height <= topInset + 44)
@@ -121,7 +121,8 @@ public:
 		// Optional live settings stay visible while the keyboard panel is closed.
 		if (!statusLines.empty())
 		{
-			const float lineHeight = 21.0f;
+			const float scale = 0.72f * std::min(1.0f, (static_cast<float>(width) - 48.0f) / 752.0f);
+			const float lineHeight = 21.0f * scale / 0.72f;
 			const float statusHeight = 18.0f + lineHeight * static_cast<float>(statusLines.size());
 			text_.RenderBox(12.0f, topInset + 12.0f,
 				std::min(800.0f, static_cast<float>(width) - 24.0f), statusHeight,
@@ -129,10 +130,16 @@ public:
 			float y = topInset + 22.0f;
 			for (const std::string& line : statusLines)
 			{
-				renderText(line, 24.0f, y, 0.72f, {0.88f, 0.93f, 1.0f, 1.0f});
+				renderText(line, 24.0f, y, scale, {0.88f, 0.93f, 1.0f, 1.0f});
 				y += lineHeight;
 			}
 			topInset += static_cast<int>(statusHeight) + 12;
+		}
+
+		if (height <= topInset + 44)
+		{
+			state.restore();
+			return;
 		}
 
 		if (visible_)

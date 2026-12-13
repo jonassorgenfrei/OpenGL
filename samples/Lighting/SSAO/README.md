@@ -7,6 +7,14 @@ The live settings panel shows the current implementation, active Q/E value,
 saved value for the other method, blur, AO display, sampling mode, camera FOV,
 sample count, bias, visibility power, and lighting setup. It stays visible with
 keyboard help closed; changes appear immediately.
+The window can be resized. **F2** toggles fullscreen on the monitor containing
+most of the window, then restores its saved windowed position and size. The
+panel shows the current mode and framebuffer resolution.
+
+Geometry/depth, AO, and blur targets follow the framebuffer's pixel dimensions,
+including high-DPI sizes. Viewport, projection aspect ratio, reconstruction rays,
+noise tiling, and screen-space lighting coordinates update with those targets.
+Zero-size minimized framebuffers pause rendering and allocation until restored.
 
 ## Initial analysis
 
@@ -187,6 +195,7 @@ AO, blur, and lighting programs at runtime.
 
 | Key | Action |
 | --- | --- |
+| F2 | Toggle fullscreen / windowed, restoring the previous window position and size |
 | I | Cycle implementation; shown in window title and console |
 | L | Toggle shared lighting/materials versus the original tutorial setups |
 | A | Cycle lighting with AO, lighting without AO, AO only |
@@ -244,3 +253,14 @@ Q/E parameter independence, blur, Hammersley sampling, debug and display modes,
 camera FOV, and keyboard help with the live panel visible. Captured frames were
 also inspected for panel legibility and help overlap. The original help API
 remains available to samples that do not supply settings rows.
+
+The resize harness in `build/ssao-resize/` passed 42 rendered frames, three
+zero-size minimized waits, and six fullscreen/windowed monitor requests across
+all three implementations. It checks framebuffer completeness and texture sizes,
+viewport, projection/reconstruction aspect ratios, screen-size uniforms, resource
+release, bounded AO output, F2 press/hold behavior, and restoration of saved window
+bounds. Resize requests include 800x600, 641x479, 512x896, 1600x900, 320x180, 1x1,
+and the monitor's native mode, using the actual size returned by GLFW. Fullscreen
+monitor requests are intercepted while resizing a real hidden window, so the
+automated check does not take over the desktop display. Captures at narrow and
+portrait sizes were inspected for settings-panel layout.
