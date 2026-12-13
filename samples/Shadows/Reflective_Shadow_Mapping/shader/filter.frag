@@ -16,8 +16,8 @@ void main()
 
     vec3 sum = vec3(0.0);
     float totalWeight = 0.0;
-    float worldSigma = max(6.0 * footprint, 0.05);
-    for (int i = -5; i <= 5; ++i)
+    float worldSigma = max(9.0 * footprint, 0.05);
+    for (int i = -8; i <= 8; ++i)
     {
         ivec2 neighbor = pixel + direction * i;
         if (any(lessThan(neighbor, ivec2(0))) || any(greaterThanEqual(neighbor, size))) continue;
@@ -27,7 +27,7 @@ void main()
         vec3 delta = p.xyz - center.xyz;
         // Reject other surface planes and disconnected geometry, even if their
         // screen pixels are adjacent. Direct light and silhouettes stay sharp.
-        float weight = exp(-float(i*i) / 18.0)
+        float weight = exp(-float(i*i) / 32.0)
                      * exp(-abs(dot(n, delta)) / 0.02)
                      * exp(-dot(delta, delta) / (worldSigma * worldSigma));
         sum += texelFetch(indirectLight, neighbor, 0).rgb * weight;

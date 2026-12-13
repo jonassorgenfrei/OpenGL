@@ -28,6 +28,7 @@ namespace
 {
 constexpr float LightExtent = 7.0f;
 constexpr float LightNear = 0.1f, LightFar = 30.0f;
+constexpr int ShadowSize = 4096;
 constexpr int MaxSamples = 128;
 const std::array<int, 3> Resolutions = {128, 256, 512};
 const std::array<int, 3> SampleCounts = {16, 64, 128};
@@ -84,6 +85,8 @@ int main()
 
         Shader rsmShader(FileSystem::getSamplePath("shader/scene.vert").c_str(),
                          FileSystem::getSamplePath("shader/rsm.frag").c_str());
+        Shader shadowShader(FileSystem::getSamplePath("shader/scene.vert").c_str(),
+                            FileSystem::getSamplePath("shader/depth.frag").c_str());
         Shader sceneShader(FileSystem::getSamplePath("shader/scene.vert").c_str(),
                            FileSystem::getSamplePath("shader/scene.frag").c_str());
         Shader debugShader(FileSystem::getSamplePath("shader/debug.vert").c_str(),
@@ -92,7 +95,7 @@ int main()
                             FileSystem::getSamplePath("shader/filter.frag").c_str());
         Shader compositeShader(FileSystem::getSamplePath("shader/debug.vert").c_str(),
                                FileSystem::getSamplePath("shader/composite.frag").c_str());
-        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID})
+        for (GLuint program : {rsmShader.ID, shadowShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID})
         {
             GLint linked = GL_FALSE;
             glGetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -101,11 +104,14 @@ int main()
         for (auto *shader : {&sceneShader, &debugShader})
         {
             shader->use();
-            shader->setInt("rsmDepth", 0);
             shader->setInt("rsmPosition", 1);
             shader->setInt("rsmNormal", 2);
             shader->setInt("rsmFlux", 3);
         }
+        debugShader.use();
+        debugShader.setInt("rsmDepth", 0);
+        sceneShader.use();
+        sceneShader.setInt("shadowDepth", 0);
         filterShader.use();
         filterShader.setInt("indirectLight", 0);
         filterShader.setInt("surfacePosition", 1);
@@ -157,6 +163,27 @@ int main()
         glGenVertexArrays(1, &emptyVAO);
         const GLenum drawBuffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
         const GLint formats[] = {GL_DEPTH_COMPONENT32F, GL_RGBA32F, GL_RGBA16F, GL_RGBA16F};
+        // Direct shadow detail is independent of the lower-resolution RSM lights.
+        GLint textureLimit = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &textureLimit);
+        const int shadowSize = std::min(ShadowSize, textureLimit);
+        GLuint shadowFBO = 0, shadowDepth = 0;
+        glGenFramebuffers(1, &shadowFBO);
+        glGenTextures(1, &shadowDepth);
+        glBindTexture(GL_TEXTURE_2D, shadowDepth);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, shadowSize, shadowSize, 0,
+                     GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowDepth, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+                "Direct shadow framebuffer is incomplete");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         // Camera buffers separate direct/indirect light and surface guides.
         // Two additional textures hold the horizontal and vertical filter results.
         GLuint sceneFBO = 0, sceneDepth = 0;
@@ -265,12 +292,18 @@ int main()
                 uploadedSamples = count;
             }
 
-            // 3. Render light-visible surfaces into depth, position, normal, flux.
-            // -----------------------------------------------------------------
+            // 3. Render detailed direct-shadow depth, then the smaller RSM records.
+            // --------------------------------------------------------------------
             const glm::vec3 lightDirection = glm::normalize(alternateLight ? glm::vec3(0.7f,1,0.65f) : glm::vec3(-1,1.2f,0.3f));
             const glm::vec3 target(0, 1.5f, 0);
             const glm::mat4 lightMatrix = glm::ortho(-LightExtent, LightExtent, -LightExtent, LightExtent, LightNear, LightFar)
                 * glm::lookAt(target + lightDirection * 14.0f, target, glm::vec3(0,1,0));
+            glBindFramebuffer(GL_FRAMEBUFFER, shadowFBO);
+            glViewport(0, 0, shadowSize, shadowSize);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            shadowShader.use();
+            shadowShader.setMat4("viewProjection", lightMatrix);
+            renderScene(shadowShader);
             glBindFramebuffer(GL_FRAMEBUFFER, rsmFBO);
             glViewport(0, 0, size, size);
             const float empty[] = {0, 0, 0, 0}, farDepth = 1;
@@ -292,7 +325,7 @@ int main()
             for (int i = 0; i < 4; ++i)
             {
                 glActiveTexture(GL_TEXTURE0 + i);
-                glBindTexture(GL_TEXTURE_2D, textures[i]);
+                glBindTexture(GL_TEXTURE_2D, i == 0 ? shadowDepth : textures[i]);
             }
             sceneShader.use();
             sceneShader.setMat4("viewProjection", glm::perspective(glm::radians(camera.Zoom),
@@ -305,7 +338,7 @@ int main()
             sceneShader.setBool("shadows", shadows);
             sceneShader.setFloat("radius", radius);
             sceneShader.setFloat("indirectGain", gain);
-            sceneShader.setFloat("shadowTexelDepth", (2 * LightExtent / size) / (LightFar - LightNear));
+            sceneShader.setFloat("shadowTexelDepth", (2 * LightExtent / shadowSize) / (LightFar - LightNear));
             renderScene(sceneShader);
 
             // 5. Filter indirect lighting along matching surfaces, in linear light.
@@ -364,7 +397,7 @@ int main()
             glViewport(0, 0, width, height);
             std::ostringstream activity;
             activity.precision(2);
-            activity << std::fixed << modes[mode] << " | RSM " << size << " | samples " << count
+            activity << std::fixed << modes[mode] << " | shadow " << shadowSize << " | RSM " << size << " | samples " << count
                      << " | radius " << radius << " | gain " << gain << " | shadows " << (shadows ? "on" : "off");
             if (textReady)
             {
@@ -403,6 +436,8 @@ int main()
         sample_help::shutdown();
         glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
         glDeleteFramebuffers(1, &rsmFBO);
+        glDeleteTextures(1, &shadowDepth);
+        glDeleteFramebuffers(1, &shadowFBO);
         glDeleteTextures(6, screenTextures.data());
         glDeleteFramebuffers(1, &sceneFBO);
         glDeleteRenderbuffers(1, &sceneDepth);
@@ -410,7 +445,7 @@ int main()
         glDeleteVertexArrays(1, &emptyVAO);
         glDeleteVertexArrays(1, &cubeVAO);
         glDeleteBuffers(1, &cubeVBO);
-        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID}) glDeleteProgram(program);
+        for (GLuint program : {rsmShader.ID, shadowShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID}) glDeleteProgram(program);
         glfwDestroyWindow(window);
         glfwTerminate();
         return 0;

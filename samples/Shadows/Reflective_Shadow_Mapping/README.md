@@ -38,11 +38,13 @@ On Linux/macOS, launch `bin/Shadows/Reflective_Shadow_Mapping`.
 
 ## Rendering
 
-1. Render the scene from the light into depth, position, normal, and flux textures.
+1. Render a separate 4096 x 4096 direct-shadow depth map (capped by the GPU limit),
+   and a smaller RSM containing depth, position, normal, and flux.
 2. Shade the camera view with filtered PCF shadows and a rotated disk of RSM lights,
    using radial importance sampling to favor nearby emitters.
-3. Filter indirect light using surface positions and normals to preserve edges,
-   then combine with direct light, tone-map, and draw the selected debug buffer.
+3. Filter the scrambled, spatially stratified indirect samples using positions
+   and normals to preserve edges, then combine with direct light, tone-map, and
+   draw the selected debug buffer.
 
 Flux is scaled by projected texel area; the gather weight compensates for
 texture resolution and sample count. Changing resolution therefore preserves

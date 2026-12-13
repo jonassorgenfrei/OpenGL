@@ -9,7 +9,7 @@ uniform vec3 baseColor;
 uniform vec3 lightDirection;
 uniform vec3 lightIrradiance;
 uniform mat4 lightMatrix;
-uniform sampler2D rsmDepth;
+uniform sampler2D shadowDepth;
 uniform sampler2D rsmPosition;
 uniform sampler2D rsmNormal;
 uniform sampler2D rsmFlux;
@@ -24,15 +24,15 @@ const float Pi = 3.14159265359;
 
 float compareDepth(ivec2 pixel, float receiverDepth)
 {
-    ivec2 size = textureSize(rsmDepth, 0);
+    ivec2 size = textureSize(shadowDepth, 0);
     if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) return 1.0;
-    return receiverDepth <= texelFetch(rsmDepth, pixel, 0).r ? 1.0 : 0.0;
+    return receiverDepth <= texelFetch(shadowDepth, pixel, 0).r ? 1.0 : 0.0;
 }
 
 float bilinearVisibility(vec2 uv, float receiverDepth)
 {
     // Interpolate comparison results, never interpolate occluder depths.
-    vec2 pixel = uv * vec2(textureSize(rsmDepth, 0)) - 0.5;
+    vec2 pixel = uv * vec2(textureSize(shadowDepth, 0)) - 0.5;
     ivec2 base = ivec2(floor(pixel));
     vec2 f = fract(pixel);
     return mix(mix(compareDepth(base, receiverDepth), compareDepth(base + ivec2(1,0), receiverDepth), f.x),
@@ -45,9 +45,9 @@ float directVisibility(vec3 uvz, vec3 n)
     // Receivers outside the light volume are handled in main().
     float cosine = clamp(dot(n, lightDirection), 0.0, 1.0);
     float slope = sqrt(1.0 - cosine * cosine) / max(cosine, 0.15);
-    // Cover the PCF footprint on a sloped receiver, adapting to RSM resolution.
+    // Cover the PCF footprint on a sloped receiver, adapting to shadow resolution.
     float bias = max(2.0 * shadowTexelDepth * slope, 0.0003);
-    vec2 texel = 1.0 / vec2(textureSize(rsmDepth, 0));
+    vec2 texel = 1.0 / vec2(textureSize(shadowDepth, 0));
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -61,9 +61,19 @@ float directVisibility(vec3 uvz, vec3 n)
 vec3 gatherIndirect(vec2 center, vec3 n)
 {
     vec3 sum = vec3(0.0);
-    // A different rotation at each pixel breaks up coherent copies of RSM edges.
-    // Interleaved gradient noise distributes angles well within a filter footprint.
-    float angle = 2.0 * Pi * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    // Stratify rotation angles over 4x4 pixel groups and scramble each group.
+    // The spatial filter can average these groups without diagonal hatching.
+    uvec2 pixel = uvec2(gl_FragCoord.xy);
+    uvec2 group = pixel >> 2u;
+    uint state = group.x * 747796405u + group.y * 2891336453u + 277803737u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    word = (word >> 22u) ^ word;
+    uvec2 local = pixel & 3u;
+    uint rank = ((local.x ^ local.y) & 1u) * 8u + (local.y & 1u) * 4u
+              + (((local.x ^ local.y) >> 1u) & 1u) * 2u + (local.y >> 1u);
+    rank ^= word & 15u;
+    float angle = 2.0 * Pi * fract((float(rank) + 0.5) / 16.0
+                               + float(word & 0x00ffffffu) / 16777216.0);
     mat2 rotation = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
     for (int i = 0; i < sampleCount; ++i)
     {
