@@ -20,6 +20,16 @@ Several shadow sampling techniques allow unfiltered and filtered results to be c
 Space toggles shadows, T cycles techniques, and L toggles the visible light marker.
 The example demonstrates shadow coverage in every direction around a local light source.
 
+## [Reflective Shadow Mapping](Reflective_Shadow_Mapping/)
+
+Extends a directional shadow map with world position, normal, and reflected flux.
+The camera pass gathers light-visible texels as virtual lights for one diffuse bounce.
+Procedural colored walls and neutral boxes make color bleeding and shadow fill visible.
+T compares combined, direct-only, and indirect-only lighting; Space toggles direct shadows.
+N changes gather samples, M changes RSM resolution, and F / V inspect the four RSM buffers.
+The sample uses core OpenGL 3.3, the shared camera/input/help modules, and no new assets.
+Its README explains flux normalization, controls, limitations, and the GPU smoke test.
+
 ## [Shadow Mapping](Shadow_Mapping/)
 
 Implements a two-pass shadow map for a scene containing a floor and cubes.
