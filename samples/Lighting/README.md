@@ -115,9 +115,8 @@ The example contrasts texture-coordinate displacement with actually adding mesh 
 
 ## [SSAO](SSAO/)
 
-Approximates ambient occlusion from the visible positions and normals in a G-buffer.
-A sampling kernel tests nearby positions to estimate how much surrounding geometry blocks ambient light.
-A small noise texture varies the sampling orientation across the screen.
-An optional blur pass smooths the occlusion result before the final lighting composition.
-B toggles blur, D shows debug output, and Q or E changes the sample radius.
-The default LearnOpenGL path also offers Hammersley sampling through the N key.
+Approximates ambient occlusion using LearnOpenGL hemisphere sampling by default.
+I cycles to the OGLDev variants; L uses shared lighting for comparison.
+F toggles the OGLDev correction for flat-surface self-occlusion.
+The live panel shows current values, and F2 toggles fullscreen in the resizable window.
+See [controls and references](SSAO/README.md).

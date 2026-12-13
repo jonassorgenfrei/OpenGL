@@ -20,7 +20,6 @@ const float PI  = 3.14159265358979;
 
 // tile noise texture over screen based on screen 
 // dimensions divided by noise sizeof
-const vec2 noiseScale = vec2(1280.0/4.0, 720.0/4.0); // screen = 1280x720
 // tile the noise texture all over the screen, but as the 
 // TexCoords vary between 0.0 and 1.0 the texNoise texture 
 // won't tile at all. 
@@ -55,14 +54,15 @@ float rand(vec2 xi){
 }
 
 /**
- * Caluclates a vector in the hemisphere around the Y-axis. The distribution of the 
+ * Calculates a vector in the hemisphere around the positive Z-axis. The distribution of the
  * vectors is based on cos(theta)
  *
- * @param xi                   Random vector in the range [0, 1)
+ * @param u                    First Hammersley coordinate in the range [0, 1)
+ * @param v                    Second Hammersley coordinate in the range [0, 1)
  *
- * @return vector in the Hemisphere around the Y-axis
+ * @return vector in the hemisphere around the positive Z-axis
  */
-vec3 sampleHemisphereCos(float u, float v) { // The positive y-axis points upward.
+vec3 sampleHemisphereCos(float u, float v) { // The positive z-axis points along the surface normal.
         float phi = v * 2.0 * PI;
         float cosTheta = sqrt(1.0 - u);
         float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
@@ -84,9 +84,15 @@ vec2 hammersley(uint i, uint N) {
 
 void main() 
 {
+	vec3 storedNormal = texture(gNormal, TexCoords).rgb;
+	if (radius <= 0.0 || dot(storedNormal, storedNormal) < 0.0001) {
+		FragColor = 1.0;
+		return;
+	}
+	vec2 noiseScale = vec2(textureSize(gPosition, 0)) / vec2(textureSize(texNoise, 0));
 	// get input for SSAO algorithm
 	vec3 fragPos = texture(gPosition, TexCoords).xyz;
-	vec3 normal = normalize(texture(gNormal, TexCoords).rgb);
+	vec3 normal = normalize(storedNormal);
 	vec3 randomVec = normalize(texture(texNoise, TexCoords * noiseScale).xyz);
 	// random values are repeated all over the screen.
 
@@ -106,6 +112,7 @@ void main()
 	// to view-space, add them to the current fragment position and compare the fragment
 	// position's depth with the sample depth stored in the view space-position buffer.
 	float occlusion = 0.0;
+	uint validSamples = uint(0);
 	for(uint i = uint(0); i < kernelSize; i++)
 	{
 		
@@ -138,12 +145,19 @@ void main()
 		// clip-space first using the projection matrix uniform
 		vec4 offset = vec4(_sample, 1.0);
 		offset = projection * offset;	// from view to clip-space
+		if (offset.w <= 0.0)
+			continue;
 		offset.xyz /= offset.w;			// perspective divide
 		offset.xyz = offset.xyz * 0.5 + 0.5;	// transform to range 0.0 - 1.0
+		if (any(lessThan(offset.xy, vec2(0.0))) || any(greaterThan(offset.xy, vec2(1.0))))
+			continue;
+		validSamples++;
 
 		// get sample depth
 		// we now can use them to sample the position texture
 		float sampleDepth = texture(gPosition, offset.xy).z; // use x + y component to sample the position textue to 
+		if (sampleDepth >= 0.0)
+			continue;
 		// retrieve the (depth) z value of the (kernel) sample position as seen from the viewer's perspective
 
 		// Range Check 
@@ -151,7 +165,7 @@ void main()
 		// --> we also consider depth values of surfaces far behind the test surfaces
 		//     therse values will (incorrectly) contribute to the occlusion factor
 
-		float rangeCheck = smoothstep(0.0, 1.0,radius / abs(fragPos.z - sampleDepth) );
+		float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(fragPos.z - sampleDepth), 0.0001));
 		// smoothstep function, that smoothly interpolates its thid parameter between the first
 		// and second paramter's range, returning 0.0 if less or equal to its first paramter and 1.0
 		// if equal or higher to its second parameter --> avoid unattractive borders
@@ -163,6 +177,8 @@ void main()
 		// solves acne effects (occure on complex scenes)
 
 	}
-	occlusion = 1.0 - (occlusion / kernelSize);
+	// Off-screen samples contain no visibility information, so exclude them
+	// from the divisor as well as the sum to avoid bright screen borders.
+	occlusion = validSamples > uint(0) ? 1.0 - (occlusion / float(validSamples)) : 1.0;
 	FragColor = occlusion;
 }
