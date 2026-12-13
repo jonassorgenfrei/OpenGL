@@ -91,6 +91,7 @@ set(Shadows
     Point_Shadows
     Shadow_Mapping
     Shadow_Volumes
+    Virtual_Shadow_Mapping
 )
 
 
