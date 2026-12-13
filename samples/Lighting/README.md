@@ -125,4 +125,6 @@ I cycles between LearnOpenGL hemisphere sampling, OGLDev with stored positions,
 and OGLDev with depth reconstruction (the default, based on tutorial 46).
 The LearnOpenGL path also offers Hammersley sampling through the N key.
 A cycles lighting with AO, lighting without AO, and the grayscale AO texture.
+The live settings panel shows both saved parameter values and the active toggles.
+L enables shared lighting and a constant material for comparing the AO methods.
 See the [SSAO notes](SSAO/README.md) for the pipeline and implementation details.

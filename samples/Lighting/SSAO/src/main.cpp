@@ -23,6 +23,8 @@
 #include <random>
 #include <algorithm>
 #include <vector>
+#include <iomanip>
+#include <sstream>
 #include "gBuffer.h"
 
 const static unsigned int KERNEL_SIZE = 64;
@@ -48,6 +50,7 @@ const unsigned int SCR_HEIGHT = 720;
 int lightingMode = 0;
 
 bool i_pressed = false;
+bool l_pressed = false;
 bool a_pressed = false;
 bool d_pressed = false;
 bool b_pressed = false;
@@ -56,6 +59,7 @@ bool n_pressed = false;
 bool debug = false;
 bool blur = false;
 bool hammersley = false;
+bool sharedLighting = false;
 
 float radius = 0.5f;
 // OGLDev uses a fixed spatial kernel and a separate depth-range rejection threshold.
@@ -87,6 +91,31 @@ float lerp(float a, float b, float f)
 {
 	// places more samples closer to its origin
 	return a + f * (b - a);
+}
+
+std::vector<std::string> statusLines()
+{
+    const bool learn = implementation == SSAOImplementation::LearnOpenGL;
+    auto number = [](float value, int precision = 3) {
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(precision) << value;
+        return text.str();
+    };
+    const char* lightingModes[] = {"Lit + AO", "Lit without AO", "AO only"};
+    return {
+        std::string("I: ") + implementationNames[static_cast<int>(implementation)],
+        std::string("Q/E: ") + (learn ? "radius " : "depth range ") + number(learn ? radius : oglDepthRange)
+            + (learn ? " | saved OGLDev depth range: " : " | saved LearnOpenGL radius: ") + number(learn ? oglDepthRange : radius),
+        std::string("B: blur ") + (blur ? "ON" : "OFF") + " | D: AO view " + (debug ? "ON" : "OFF")
+            + " | A: " + lightingModes[lightingMode],
+        std::string("N: Hammersley ") + (hammersley ? "ON" : "OFF") + (learn ? "" : " (LearnOpenGL only)")
+            + " | FOV: " + number(camera.Zoom, 1) + " deg | samples: " + std::to_string(KERNEL_SIZE),
+        learn ? "Kernel: normal-oriented hemisphere | bias: 0.025 | visibility power: 1"
+              : "Kernel: fixed signed 3D | bias: 0.000 | visibility power: 2",
+        std::string("L: ") + (sharedLighting ? "Shared: albedo 0.95 | ambient 0.30 | diffuse 0.50 | specular 0.10"
+            : (learn ? "Tutorial lighting: blue point light, albedo 0.95"
+                     : "Tutorial lighting: directional light, textured materials"))
+    };
 }
 
 int main()
@@ -140,6 +169,7 @@ int main()
         {"Alt + RMB", "Dolly camera"},
         {"Mouse wheel", "Zoom camera"},
         {"I", "Cycle SSAO implementation"},
+        {"L", "Toggle shared / tutorial lighting"},
         {"A", "Cycle lighting: AO / no AO / AO only"},
         {"B", "Toggle blur"},
         {"D", "Toggle grayscale AO view"},
@@ -308,6 +338,7 @@ int main()
     // Model::Draw binds material textures starting at unit zero. Reserve a unit
     // above those material slots so the AO map survives mesh rendering.
     lightingOGLDev.setInt("gAOMap", 15);
+    lightingOGLDev.setVec3("gConstantAlbedo", glm::vec3(0.95f));
     lightingOGLDev.setVec2("gScreenSize", glm::vec2(SCR_WIDTH, SCR_HEIGHT));
     // lighting info
     // -------------
@@ -426,7 +457,7 @@ int main()
             bindTexture(0, aoTexture);
             renderQuad();
         }
-        else if (learn)
+        else if (learn && !sharedLighting)
         {
             // lighting pass: traditional deferred Blinn-Phong lighting with added screen-space ambient occlusion
             // -----------------------------------------------------------------------------------------------------
@@ -448,18 +479,25 @@ int main()
         else
         {
             // Lighting Pass: render scene geometry with directional lighting and AO.
+            // Shared lighting uses the same material and light for every AO mode.
             glEnable(GL_DEPTH_TEST);
             lightingOGLDev.use();
             lightingOGLDev.setMat4("projection", projection);
             lightingOGLDev.setMat4("view", view);
             lightingOGLDev.setInt("gShaderType", lightingMode);
+            lightingOGLDev.setBool("gUseConstantAlbedo", sharedLighting);
+            // Keep the shared white material below clipping while preserving
+            // the tutorial's original light intensities in reference mode.
+            lightingOGLDev.setFloat("gDirectionalLight.Base.AmbientIntensity", sharedLighting ? 0.3f : 0.5f);
+            lightingOGLDev.setFloat("gDirectionalLight.Base.DiffuseIntensity", sharedLighting ? 0.5f : 0.6f);
+            lightingOGLDev.setFloat("gMatSpecularIntensity", sharedLighting ? 0.1f : 0.2f);
             lightingOGLDev.setVec3("gEyeWorldPos", camera.Position);
             bindTexture(15, aoTexture); // add extra SSAO texture to lighting pass
             drawScene(lightingOGLDev);
         }
         // glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
         // -------------------------------------------------------------------------------
-        sample_help::render();
+        sample_help::render(0, statusLines());
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
@@ -630,6 +668,14 @@ void processInput(GLFWwindow *window)
         implementation = static_cast<SSAOImplementation>(
             (static_cast<int>(implementation) + 1) % static_cast<int>(SSAOImplementation::Count));
         i_pressed = false;
+    }
+
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS)
+        l_pressed = true;
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE && l_pressed)
+    {
+        sharedLighting = !sharedLighting;
+        l_pressed = false;
     }
 
 	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {

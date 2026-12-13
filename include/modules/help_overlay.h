@@ -79,8 +79,8 @@ public:
 		window_ = nullptr;
 	}
 
-	/** Handles the H-key edge and draws either the full panel or compact hint. */
-	void render(int topInset = 0)
+	/** Handles the H-key edge and draws optional live settings plus help or its hint. */
+	void render(int topInset = 0, const std::vector<std::string>& statusLines = {})
 	{
 		if (!initialized_ || !window_)
 			return;
@@ -117,6 +117,23 @@ public:
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 		text_.setWindowSize(width, height);
+
+		// Optional live settings stay visible while the keyboard panel is closed.
+		if (!statusLines.empty())
+		{
+			const float lineHeight = 21.0f;
+			const float statusHeight = 18.0f + lineHeight * static_cast<float>(statusLines.size());
+			text_.RenderBox(12.0f, topInset + 12.0f,
+				std::min(800.0f, static_cast<float>(width) - 24.0f), statusHeight,
+				{0.025f, 0.032f, 0.052f, 0.88f});
+			float y = topInset + 22.0f;
+			for (const std::string& line : statusLines)
+			{
+				renderText(line, 24.0f, y, 0.72f, {0.88f, 0.93f, 1.0f, 1.0f});
+				y += lineHeight;
+			}
+			topInset += static_cast<int>(statusHeight) + 12;
+		}
 
 		if (visible_)
 			renderPanel(width, height, topInset);
@@ -251,9 +268,9 @@ inline void initialize(GLFWwindow* window, std::vector<Shortcut> shortcuts)
 }
 
 /** Draws help explicitly before the sample presents its framebuffer. */
-inline void render(int topInset = 0)
+inline void render(int topInset = 0, const std::vector<std::string>& statusLines = {})
 {
-	overlay().render(topInset);
+	overlay().render(topInset, statusLines);
 }
 
 /** Call while the sample's context is current, before glfwTerminate. */

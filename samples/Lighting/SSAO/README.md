@@ -3,6 +3,10 @@
 Demonstrates screen-space ambient occlusion, including the depth reconstruction described in
 [OGLDev tutorial 46](https://ogldev.org/www/tutorial46/tutorial46.html).
 Run the `SSAO` target. The window title identifies the active implementation.
+The live settings panel shows the current implementation, active Q/E value,
+saved value for the other method, blur, AO display, sampling mode, camera FOV,
+sample count, bias, visibility power, and lighting setup. It stays visible with
+keyboard help closed; changes appear immediately.
 
 ## Initial analysis
 
@@ -38,6 +42,43 @@ depth-range threshold, lighting, and optional blur so their outputs can be compa
 Their geometry storage is 16 versus 4 bytes per pixel (before driver padding).
 The AO and optional blur targets are separate R16F textures shared by all modes.
 LearnOpenGL intentionally retains its different hemisphere sampling and lighting.
+
+### Comparing the visible result
+
+**L** switches between the original tutorial lighting (the default) and shared
+directional lighting with a constant 0.95 albedo. Shared lighting applies the
+same ambient/diffuse/specular intensities (0.30/0.50/0.10) to every implementation.
+With **A** set to lighting without AO, switching **I** should then leave the scene
+unchanged. Enable AO again to compare only the occlusion contribution. **D**
+shows the AO buffer directly, independently of lighting and materials.
+
+The tutorial lighting modes differ substantially: LearnOpenGL uses a blue point
+light and constant albedo; OGLDev uses a directional light and textured materials.
+Switching those setups together with the AO implementation is not an isolated
+AO comparison. Shared lighting removes that additional source of variation.
+
+The AO estimators themselves also produce different brightness. LearnOpenGL's
+normal-oriented hemisphere leaves an isolated flat wall fully visible. OGLDev's
+signed 3D kernel counts samples behind that same surface as occluded, then squares
+visibility. The fixed kernel, hard range cutoff, lack of per-pixel rotation, and
+visibility power 2 all affect its appearance. Q/E adjusts different quantities:
+LearnOpenGL's spatial radius and OGLDev's depth-range threshold cannot be equated
+by setting them to the same numeric value.
+
+An actual-scene check at 1280x720, 45-degree FOV, LearnOpenGL radius 0.5, OGLDev
+depth range 1.5, and blur enabled measured the following in a flat-wall region:
+
+| AO implementation | Mean wall visibility | Mean visibility over the scene |
+| --- | --- | --- |
+| LearnOpenGL hemisphere | 1.000000 | 0.991036 |
+| OGLDev stored position | 0.287728 | 0.276403 |
+| OGLDev depth reconstruction | 0.287728 | 0.276414 |
+
+The wall region uses x=40%-60%, y=88%-94% of the AO texture with a bottom-left
+origin. These scene-specific values explain the brightness difference; they
+are not universal AO targets. The two OGLDev paths differed by at most 0.000125389
+in mean AO over the checked images. With shared lighting and AO disabled, all
+three scene images matched exactly outside the live settings panel.
 
 ## Comparison with LearnOpenGL
 
@@ -147,6 +188,7 @@ AO, blur, and lighting programs at runtime.
 | Key | Action |
 | --- | --- |
 | I | Cycle implementation; shown in window title and console |
+| L | Toggle shared lighting/materials versus the original tutorial setups |
 | A | Cycle lighting with AO, lighting without AO, AO only |
 | B | Toggle blur |
 | D | Toggle grayscale AO debug view |
@@ -195,3 +237,10 @@ background return full visibility, and invalid screen-edge samples are excluded
 from the divisor. In the controlled edge case visibility was corrected from 0.5
 to 0, consistent with every valid sample being occluded.
 The latest scene run also exercised the local Hammersley option.
+
+The settings/comparison harness in `build/ssao-comparison/` passed 33 frames,
+checking shared lighting equivalence, both AO buffers, L press/hold/release,
+Q/E parameter independence, blur, Hammersley sampling, debug and display modes,
+camera FOV, and keyboard help with the live panel visible. Captured frames were
+also inspected for panel legibility and help overlap. The original help API
+remains available to samples that do not supply settings rows.
