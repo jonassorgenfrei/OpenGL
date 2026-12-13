@@ -1,11 +1,11 @@
-#ifndef G_BUFFER_H
-#define G_BUFFER_H
+#ifndef DEFERRED_SHADING_GBUFFER_H
+#define DEFERRED_SHADING_GBUFFER_H
 
 #include <glad/glad.h>
 
 #include <iostream>
 
-class GBuffer {
+class DeferredGBuffer {
 	public:
 		enum GBUFFER_TEXTURE_TYPE {
 			GBUFFER_TEXTURE_TYPE_POSITION,	//position color buffer 
@@ -15,11 +15,11 @@ class GBuffer {
 			GBUFFER_NUM_TEXTURES
 		};
 
-		GBuffer() = default;
-		GBuffer(const GBuffer&) = delete;
-		GBuffer& operator=(const GBuffer&) = delete;
+		DeferredGBuffer() = default;
+		DeferredGBuffer(const DeferredGBuffer&) = delete;
+		DeferredGBuffer& operator=(const DeferredGBuffer&) = delete;
 
-		~GBuffer() {
+		~DeferredGBuffer() {
 			destroy();
 		}
 
@@ -47,6 +47,7 @@ class GBuffer {
 		}
 
 		bool init(unsigned int windowWidth, unsigned int windowHeight) {
+			destroy();
 			// Create the FBO
 			glGenFramebuffers(1, &m_fbo);
 			glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
@@ -94,6 +95,11 @@ class GBuffer {
 
 			return true;
 		}	
+
+		bool resize(unsigned int width, unsigned int height) {
+			// Recreate all attachments together so their dimensions always agree.
+			return init(width, height);
+		}
 
 		void startFrame() {
 			// clear final texture which is attached to attachment point number 4
@@ -156,7 +162,7 @@ class GBuffer {
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); // disconnecting it from the GL_DRAW_FRAMEBUFFER (binding default FB)
 			for (unsigned int i = 0; i < sizeof(m_textures) / sizeof(m_textures[0]); i++) {
 				glActiveTexture(GL_TEXTURE0 + i); // Binding default 3 textures
-				glBindTexture(GL_TEXTURE_2D, m_textures[GBUFFER_TEXTURE_TYPE_POSITION]+i);
+				glBindTexture(GL_TEXTURE_2D, m_textures[i]);
 			}
 		}
 
@@ -167,4 +173,4 @@ class GBuffer {
 		GLuint m_finalTexture = 0; // final texture for the color
 };
 
-#endif // !G_BUFFER_H
+#endif // DEFERRED_SHADING_GBUFFER_H

@@ -144,11 +144,12 @@ function(create_project_from_sources folder sample)
   set(SAMPLE_PATH "samples/${folder}/${sample}")
   set(SAMPLE_PATH_ABS "${CMAKE_CURRENT_SOURCE_DIR}/${SAMPLE_PATH}")
   
-	file(GLOB SOURCE
+  # Refresh generated projects and shader-copy commands when files change.
+	file(GLOB SOURCE CONFIGURE_DEPENDS
     "${SAMPLE_PATH}/src/*.h"
     "${SAMPLE_PATH}/src/*.cpp"
   )
-  file(GLOB_RECURSE SHADERS
+  file(GLOB_RECURSE SHADERS CONFIGURE_DEPENDS
     "${SAMPLE_PATH}/shader/*"
   )
   if (sample STREQUAL "")
