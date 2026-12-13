@@ -16,10 +16,14 @@ int slotAt(vec2 uv, int mip)
 {
     int side = 64 >> mip;
     ivec2 page = clamp(ivec2(uv * float(side)), ivec2(0), ivec2(side - 1));
+    // Integer fetch preserves the exact layer ID; filtering a page table would
+    // mix unrelated addresses. Decode zero (absent) back to slot -1.
     return texelFetch(pageTable, ivec2(page.x, page.y + offset(mip)), 0).r - 1;
 }
 int resolveMip(vec2 uv, int wanted)
 {
+    // The same UV identifies the containing region at every mip. Walk toward
+    // lower resolution until resident; the CPU always renders the mip-6 root.
     for (int mip = wanted; mip < 6; ++mip)
         if (slotAt(uv, mip) >= 0) return mip;
     return 6;
@@ -29,6 +33,8 @@ float compareDepth(vec2 uv, int wanted, float receiverDepth, float slope)
     if (any(lessThan(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) return 1.0;
     int mip = resolveMip(uv, wanted);
     int slot = slotAt(uv, mip);
+    // The integer part selects the virtual page; its fractional part is the
+    // coordinate within that page's 128 x 128 physical depth layer.
     vec2 localUV = fract(uv * float(64 >> mip));
     float stored = texture(shadowPages, vec3(localUV, float(slot))).r;
     // Larger fallback texels need a larger bias. All pages share the same light
@@ -38,6 +44,8 @@ float compareDepth(vec2 uv, int wanted, float receiverDepth, float slope)
 }
 void main()
 {
+    // Match feedback's mip rule using full-resolution derivatives here. One
+    // mip step doubles a stored texel's footprint in virtual shadow space.
     float footprint = max(length(dFdx(lightPosition.xy)), length(dFdy(lightPosition.xy))) * 8192.0;
     int wanted = int(clamp(floor(log2(max(footprint, 1.0)) + lodBias), 0.0, 6.0));
     if (mode == 1) wanted = 0;
@@ -62,6 +70,8 @@ void main()
     }
     float checker = mod(floor(worldPosition.x) + floor(worldPosition.z), 2.0);
     vec3 albedo = baseColor * mix(0.8, 1.0, checker);
+    // visibility is the fraction of PCF comparisons that passed (1 = lit).
+    // Shadows attenuate direct diffuse light; ambient light remains visible.
     vec3 lit = albedo * (0.22 + 0.78 * diffuse * visibility);
     if (residency && inside)
     {

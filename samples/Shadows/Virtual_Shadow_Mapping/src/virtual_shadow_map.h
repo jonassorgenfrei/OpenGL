@@ -14,6 +14,9 @@
 namespace virtual_shadow
 {
 constexpr int PageSize = 128;
+// Mip 0 addresses 64 x 64 pages; each next mip halves the grid until mip 6
+// covers the whole light projection with one page. Capacity counts physical
+// layers, so increasing virtual resolution does not allocate a full depth map.
 constexpr int VirtualPages = 64;
 constexpr int VirtualSize = PageSize * VirtualPages;
 constexpr int Levels = 7;
@@ -22,6 +25,8 @@ constexpr int Capacity = 64;
 
 struct Page
 {
+    // (x, y, mip) identifies a virtual region; slot identifies its backing
+    // texture-array layer. A negative slot means this region is not resident.
     int x, y, mip, slot = -1;
     unsigned long long lastUsed = 0;
     float demand = 0;
@@ -29,6 +34,8 @@ struct Page
 
 inline int rowOffset(int mip)
 {
+    // Stack the mip grids in the page-table texture: their first rows are
+    // 0, 64, 96, 112, 120, 124, 126 (sum of all preceding grid heights).
     return 2 * VirtualPages - (2 * VirtualPages >> mip);
 }
 
@@ -37,6 +44,8 @@ class Cache
 public:
     GLuint depth = 0, table = 0, framebuffer = 0;
     std::vector<Page> pages;
+    // Reverse mapping: physical slot -> virtual page index. Eviction uses this
+    // to invalidate the old page before assigning its layer to a new region.
     std::array<int, Capacity> owners{};
     int rendered = 0, pending = 0, requested = 0, evictions = 0;
     unsigned long long frame = 0;
@@ -56,6 +65,8 @@ public:
         }
         glGenTextures(1, &depth);
         glBindTexture(GL_TEXTURE_2D_ARRAY, depth);
+        // All layers have the same size, even when they represent different
+        // virtual mips. Coarser pages cover more world space per stored texel.
         glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F, PageSize, PageSize, Capacity, 0,
                      GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
         glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -85,6 +96,8 @@ public:
 
     void clear()
     {
+        // Invalidate ownership rather than clearing every depth layer. Old
+        // pixels are unreachable, and render() clears a layer before reuse.
         owners.fill(-1);
         for (auto &page : pages)
         {
@@ -110,6 +123,8 @@ public:
             for (int mip = desired; mip < Levels; ++mip, weight *= 0.25f)
             {
                 const int side = VirtualPages >> mip;
+                // floor(UV * grid size) selects the page containing this visible
+                // receiver. Repeating at coarser grids also requests its parents.
                 pages[index(mip, static_cast<int>(pixel.x * side), static_cast<int>(pixel.y * side))].demand += weight;
             }
         }
@@ -160,6 +175,9 @@ public:
                 continue;
             }
             int slot = -1;
+            // Prefer a free layer; otherwise keep the least recently used
+            // candidate outside this frame's protected working set. Slot 0
+            // never participates because it holds the fallback root.
             for (int s = 1; s < Capacity; ++s)
                 if (owners[s] < 0 || (!protectedPage[owners[s]] &&
                     (slot < 0 || pages[owners[s]].lastUsed < pages[owners[slot]].lastUsed)))
@@ -199,6 +217,9 @@ private:
     {
         const auto &page = pages[id];
         const float side = static_cast<float>(VirtualPages >> page.mip);
+        // A virtual page spans 2/side in the full light's [-1,1] clip range.
+        // Scale by side, then shift its center to zero to fill this layer.
+        // Leave z and w unchanged: all pages must store comparable light depths.
         glm::mat4 crop(1);
         crop[0][0] = crop[1][1] = side;
         crop[3][0] = side - 1 - 2 * page.x;
@@ -213,6 +234,8 @@ private:
 
     void publish()
     {
+        // Zero-initialization marks absent pages. Store slot + 1 so physical
+        // layer 0 remains distinguishable from an unmapped virtual address.
         std::array<int, VirtualPages * TableHeight> entries{};
         for (const auto &page : pages)
             entries[(rowOffset(page.mip) + page.y) * VirtualPages + page.x] = page.slot + 1;

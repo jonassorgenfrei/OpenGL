@@ -12,6 +12,8 @@ void main()
     vec4 world = model * vec4(position, 1.0);
     worldPosition = world.xyz;
     worldNormal = mat3(transpose(inverse(model))) * normal;
+    // This directional light uses an orthographic projection (clip w = 1).
+    // Map its [-1,1] clip coordinates to [0,1] for virtual UV and depth lookup.
     lightPosition = (lightMatrix * world).xyz * 0.5 + 0.5;
     gl_Position = viewProjection * world;
 }

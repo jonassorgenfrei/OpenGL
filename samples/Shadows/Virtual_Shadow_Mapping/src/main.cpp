@@ -303,6 +303,9 @@ int main(int argc, char **argv)
                 if (frame == 75) { mode = 0; budget = 8; camera = Camera({12,9,16}, {0,1,0}, -125,-22); }
             }
 
+            // Keep the light projection fixed while the camera moves, so cached
+            // world regions stay valid. Changing the light invalidates the cache
+            // above; animated casters would also need explicit invalidation.
             const glm::vec3 lightDirection = glm::normalize(alternateLight ? glm::vec3(0.6f,1,-0.4f) : glm::vec3(-0.6f,1,0.4f));
             const glm::mat4 lightMatrix = glm::ortho(-38.0f,38.0f,-38.0f,38.0f,1.0f,120.0f) *
                 glm::lookAt(lightDirection*60.0f, glm::vec3(0), glm::vec3(0,1,0));
@@ -326,6 +329,9 @@ int main(int argc, char **argv)
             feedbackShader.setFloat("lodBias", lodBias);
             feedbackShader.setInt("mode", mode);
             scene.draw(feedbackShader);
+            // This readback waits for feedback rendering to finish. Keeping the
+            // allocator on the CPU makes paging easy to inspect, at the cost of
+            // a GPU/CPU stall; a production renderer can allocate on the GPU.
             glReadPixels(0, 0, feedback.width, feedback.height, GL_RGBA, GL_FLOAT, feedback.pixels.data());
             cache.request(feedback.pixels);
 

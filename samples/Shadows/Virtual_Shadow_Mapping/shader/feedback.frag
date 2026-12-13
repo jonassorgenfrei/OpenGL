@@ -10,10 +10,14 @@ void main()
     // the scene's pixel footprint before choosing a virtual shadow mip.
     float footprint = max(length(dFdx(lightPosition.xy)) * derivativeScale.x,
                           length(dFdy(lightPosition.xy)) * derivativeScale.y) * 8192.0;
+    // log2 converts texels per camera pixel to a mip: a footprint of 4 chooses
+    // mip 2 before bias. Increasing the bias requests coarser, cheaper detail.
     float mip = clamp(floor(log2(max(footprint, 1.0)) + lodBias), 0.0, 6.0);
     if (mode == 1) mip = 0.0;
     if (mode == 2) mip = 6.0;
     bool inside = all(greaterThanEqual(lightPosition, vec3(0.0))) &&
                   all(lessThan(lightPosition, vec3(1.0)));
+    // The CPU interprets RG as virtual UV, B as mip, and A as validity. The
+    // cleared background has A = 0 and therefore cannot request shadow pages.
     feedback = vec4(lightPosition.xy, mip, inside ? 1.0 : 0.0);
 }
