@@ -1,0 +1,46 @@
+#version 430 core
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(rgba16f, binding = 0) writeonly uniform image3D radiance;
+uniform sampler3D materials, normals;
+uniform int resolution;
+uniform vec3 lightDirection;
+uniform vec3 lightColor;
+
+float visibility(vec3 uv, vec3 n)
+{
+    float cell = 1.0 / float(resolution);
+    // Move past the conservative cell shell before testing the light ray.
+    vec3 p = uv + n * cell * 1.8;
+    for (int i = 0; i < 256; ++i)
+    {
+        p += lightDirection * cell * 0.75;
+        if (any(lessThan(p, vec3(0))) || any(greaterThanEqual(p, vec3(1)))) break;
+        if (textureLod(materials, p, 0).a > 0.5) return 0.0;
+    }
+    return 1.0;
+}
+
+void main()
+{
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(cell, ivec3(resolution)))) return;
+    vec4 material = texelFetch(materials, cell, 0);
+    vec4 result = vec4(0);
+    if (material.a > 0.5)
+    {
+        vec4 normal = texelFetch(normals, cell, 0);
+        vec3 uv = (vec3(cell) + 0.5) / float(resolution);
+        // Lambertian outgoing radiance: albedo * incident irradiance / pi.
+        // Emission is already radiance. No indirect term is fed back here:
+        // the final cone gather therefore adds exactly one diffuse bounce.
+        float cosine = max(dot(normal.xyz, lightDirection), 0.0);
+        vec3 outgoing = material.rgb * normal.a;
+        if (cosine > 0.0)
+            outgoing += material.rgb * lightColor * cosine * visibility(uv, normal.xyz) / 3.14159265;
+        result = vec4(outgoing, 1.0);
+    }
+    // RGB is premultiplied by occupancy; alpha stores opacity. Averaging this
+    // pair in the mip chain preserves partial coverage rather than inventing
+    // opaque black cells around the geometry.
+    imageStore(radiance, cell, result);
+}
