@@ -19,7 +19,7 @@ void main()
 	mat4 gWVP = projection * view * model;
     gl_Position = gWVP * vec4(Position, 1.0);                                       
     TexCoord0   = TexCoord;                                                         
-    Normal0     = (model * vec4(Normal, 0.0)).xyz;      
+    Normal0     = transpose(inverse(mat3(model))) * Normal;
 	Normal0		= (invertedNormals ? -Normal0 : Normal0);
     WorldPos0   = (model * vec4(Position, 1.0)).xyz;                               
 }

@@ -120,4 +120,8 @@ A sampling kernel tests nearby positions to estimate how much surrounding geomet
 A small noise texture varies the sampling orientation across the screen.
 An optional blur pass smooths the occlusion result before the final lighting composition.
 B toggles blur, D shows debug output, and Q or E changes the sample radius.
-The default LearnOpenGL path also offers Hammersley sampling through the N key.
+I cycles between LearnOpenGL hemisphere sampling, OGLDev with stored positions,
+and OGLDev with depth reconstruction (the default, based on tutorial 46).
+The LearnOpenGL path also offers Hammersley sampling through the N key.
+A cycles lighting with AO, lighting without AO, and the grayscale AO texture.
+See the [SSAO notes](SSAO/README.md) for the pipeline and implementation details.
