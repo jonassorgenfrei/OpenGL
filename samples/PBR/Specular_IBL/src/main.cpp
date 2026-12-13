@@ -24,52 +24,6 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
-#include <array>
-
-namespace pbr
-{
-struct Environment
-{
-	const char* name;
-	const char* path;
-};
-
-constexpr Environment environments[] = {
-	{"Newport loft", "content/images/newport_loft.hdr"},
-	{"Empty workshop", "content/images/empty_workshop_2k.hdr"},
-	{"Thatch chapel", "content/images/thatch_chapel_2k.hdr"}
-};
-constexpr int environmentCount = sizeof(environments) / sizeof(environments[0]);
-
-// Poll each key once per frame: holding a key produces one action until released.
-class EnvironmentControls
-{
-public:
-	int selected = 0;
-
-	bool pressed(GLFWwindow* window, int key)
-	{
-		const bool down = glfwGetKey(window, key) == GLFW_PRESS;
-		const bool edge = down && !keysDown[key];
-		keysDown[key] = down;
-		return edge;
-	}
-
-	bool update(GLFWwindow* window)
-	{
-		const int previous = selected;
-		for (int i = 0; i < environmentCount; ++i)
-			if (pressed(window, GLFW_KEY_1 + i))
-				selected = i;
-		if (pressed(window, GLFW_KEY_N))
-			selected = (selected + 1) % environmentCount;
-		return selected != previous;
-	}
-
-private:
-	std::array<bool, GLFW_KEY_LAST + 1> keysDown{};
-};
-}
 
 // callbacks
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
@@ -100,7 +54,21 @@ bool firstMouse = true;
 float deltaTime = 0.0f; // time between current frame and last frame
 float lastFrame = 0.0f; // time of last frame
 
-pbr::EnvironmentControls environments;
+// HDR environments
+const char* hdrNames[] = {"Newport loft", "Empty workshop", "Thatch chapel"};
+const char* hdrPaths[] = {
+	"content/images/newport_loft.hdr",
+	"content/images/empty_workshop_2k.hdr",
+	"content/images/thatch_chapel_2k.hdr"
+};
+constexpr int envMaps = sizeof(hdrPaths) / sizeof(hdrPaths[0]);
+int hdrImage = 0;
+bool nextEnvironmentKeyPressed = false;
+bool backgroundKeyPressed = false;
+bool materialsKeyPressed = false;
+bool brdfKeyPressed = false;
+bool decreaseMipKeyPressed = false;
+bool increaseMipKeyPressed = false;
 bool renderMaterials = true;
 bool renderBrdfMap = false;
 // 0: environment, 1: irradiance, 2: prefilter.
@@ -286,12 +254,12 @@ int main()
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureRBO);
 
 	// Each HDRI owns matching diffuse and specular maps; the BRDF LUT is shared.
-	unsigned int envCubemap[pbr::environmentCount]{};
-	unsigned int irradianceMap[pbr::environmentCount]{};
-	unsigned int prefilterMap[pbr::environmentCount]{};
-	for (int envMap = 0; envMap < pbr::environmentCount; ++envMap)
+	unsigned int envCubemap[envMaps]{};
+	unsigned int irradianceMap[envMaps]{};
+	unsigned int prefilterMap[envMaps]{};
+	for (int envMap = 0; envMap < envMaps; ++envMap)
 	{
-		const std::string path = FileSystem::getPath(pbr::environments[envMap].path);
+		const std::string path = FileSystem::getPath(hdrPaths[envMap]);
 		std::cout << envMap + 1 << ": " << path << std::endl;
 		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
 		glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
@@ -556,9 +524,9 @@ int main()
 
 		// bind pre-computed IBL data
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[environments.selected]);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[hdrImage]);
 		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[environments.selected]);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[hdrImage]);
 		glActiveTexture(GL_TEXTURE2);
 		glBindTexture(GL_TEXTURE_2D, brdfLUTTexture);
 
@@ -704,11 +672,11 @@ int main()
 		glActiveTexture(GL_TEXTURE0);
 		backgroundShader.setFloat("mipmap", renderEnvMap == 2 ? prefilterMip : 0.0f);
 		if (renderEnvMap == 0)
-			glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[environments.selected]);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[hdrImage]);
 		else if (renderEnvMap == 1)
-			glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[environments.selected]);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[hdrImage]);
 		else
-			glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[environments.selected]);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[hdrImage]);
 		renderCube();
 
 		// Display the precomputed LUT without re-running its integration each frame.
@@ -729,9 +697,9 @@ int main()
 		glfwPollEvents();
 	}
 
-	glDeleteTextures(pbr::environmentCount, envCubemap);
-	glDeleteTextures(pbr::environmentCount, irradianceMap);
-	glDeleteTextures(pbr::environmentCount, prefilterMap);
+	glDeleteTextures(envMaps, envCubemap);
+	glDeleteTextures(envMaps, irradianceMap);
+	glDeleteTextures(envMaps, prefilterMap);
 	glDeleteTextures(1, &brdfLUTTexture);
 	glDeleteRenderbuffers(1, &captureRBO);
 	glDeleteFramebuffers(1, &captureFBO);
@@ -763,27 +731,69 @@ void processInput(GLFWwindow *window)
 		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
 	}
 
-	bool changed = environments.update(window);
-	if (environments.pressed(window, GLFW_KEY_M)) {
+	const int previousHdrImage = hdrImage;
+	if (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS)
+		hdrImage = 0;
+	if (glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS)
+		hdrImage = 1;
+	if (glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS)
+		hdrImage = 2;
+	bool changed = hdrImage != previousHdrImage;
+
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS && !nextEnvironmentKeyPressed)
+	{
+		hdrImage = (hdrImage + 1) % envMaps;
+		nextEnvironmentKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_RELEASE)
+		nextEnvironmentKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS && !materialsKeyPressed)
+	{
 		renderMaterials = !renderMaterials;
+		materialsKeyPressed = true;
 		changed = true;
 	}
-	if (environments.pressed(window, GLFW_KEY_B)) {
+	if (glfwGetKey(window, GLFW_KEY_M) == GLFW_RELEASE)
+		materialsKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS && !brdfKeyPressed)
+	{
 		renderBrdfMap = !renderBrdfMap;
+		brdfKeyPressed = true;
 		changed = true;
 	}
-	if (environments.pressed(window, GLFW_KEY_I)) {
+	if (glfwGetKey(window, GLFW_KEY_B) == GLFW_RELEASE)
+		brdfKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS && !backgroundKeyPressed)
+	{
 		renderEnvMap = (renderEnvMap + 1) % 3;
+		backgroundKeyPressed = true;
 		changed = true;
 	}
-	if (environments.pressed(window, GLFW_KEY_LEFT_BRACKET)) {
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE)
+		backgroundKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS && !decreaseMipKeyPressed)
+	{
 		prefilterMip = glm::clamp(prefilterMip - 0.2f, 0.0f, float(maxMipLevels - 1));
+		decreaseMipKeyPressed = true;
 		changed = true;
 	}
-	if (environments.pressed(window, GLFW_KEY_RIGHT_BRACKET)) {
+	if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_RELEASE)
+		decreaseMipKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS && !increaseMipKeyPressed)
+	{
 		prefilterMip = glm::clamp(prefilterMip + 0.2f, 0.0f, float(maxMipLevels - 1));
+		increaseMipKeyPressed = true;
 		changed = true;
 	}
+	if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_RELEASE)
+		increaseMipKeyPressed = false;
+
 	if (changed)
 		updateWindowTitle(window);
 
@@ -793,7 +803,7 @@ void updateWindowTitle(GLFWwindow* window)
 {
 	const char* backgrounds[] = {"Environment", "Irradiance", "Prefilter"};
 	std::ostringstream title;
-	title << "PBR - Specular IBL | " << pbr::environments[environments.selected].name
+	title << "PBR - Specular IBL | " << hdrNames[hdrImage]
 		<< " | " << (renderMaterials ? "Materials" : "Sphere grid")
 		<< " | " << backgrounds[renderEnvMap];
 	if (renderEnvMap == 2)
