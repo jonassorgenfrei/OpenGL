@@ -62,7 +62,7 @@ bool b_pressed = false;
 bool n_pressed = false;
 
 bool debug = false;
-bool blur = false;
+bool blur = true;
 bool hammersley = false;
 bool sharedLighting = false;
 
@@ -70,9 +70,9 @@ float radius = 0.5f;
 // OGLDev uses a fixed spatial kernel and a separate depth-range rejection threshold.
 float oglDepthRange = 1.5f;
 /* Use I to switch between LearnOpenGL and OGLDev implementations at runtime. */
-SSAOImplementation implementation = SSAOImplementation::OGLDevDepth;
+SSAOImplementation implementation = SSAOImplementation::LearnOpenGL;
 const char* implementationNames[] = {
-    "LearnOpenGL hemisphere", "OGLDev position buffer", "OGLDev depth reconstruction"
+    "LearnOpenGL hemisphere", "OGLDev stored position (reference)", "OGLDev depth reconstruction (reference)"
 };
 
 // camera
@@ -118,7 +118,7 @@ std::vector<std::string> statusLines(GLFWwindow* window)
         std::string("N: Hammersley ") + (hammersley ? "ON" : "OFF") + (learn ? "" : " (LearnOpenGL only)")
             + " | FOV: " + number(camera.Zoom, 1) + " deg | samples: " + std::to_string(KERNEL_SIZE),
         learn ? "Kernel: normal-oriented hemisphere | bias: 0.025 | visibility power: 1"
-              : "Kernel: fixed signed 3D | bias: 0.000 | visibility power: 2",
+              : "Kernel: reference 3D (flat-wall self-occlusion) | bias: 0.000 | power: 2",
         std::string("L: ") + (sharedLighting ? "Shared: albedo 0.95 | ambient 0.30 | diffuse 0.50 | specular 0.10"
             : (learn ? "Tutorial lighting: blue point light, albedo 0.95"
                      : "Tutorial lighting: directional light, textured materials"))

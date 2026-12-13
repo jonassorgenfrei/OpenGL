@@ -3,6 +3,10 @@
 Demonstrates screen-space ambient occlusion, including the depth reconstruction described in
 [OGLDev tutorial 46](https://ogldev.org/www/tutorial46/tutorial46.html).
 Run the `SSAO` target. The window title identifies the active implementation.
+Startup uses LearnOpenGL's standard 64-sample hemisphere, radius 0.5, bias 0.025,
+blur enabled, and its original point-light composition. Hammersley sampling and
+shared lighting start disabled. The OGLDev variants remain available through I
+as reference comparisons.
 The live settings panel shows the current implementation, active Q/E value,
 saved value for the other method, blur, AO display, sampling mode, camera FOV,
 sample count, bias, visibility power, and lighting setup. It stays visible with
@@ -40,9 +44,9 @@ Press **I** to cycle between these implementations without rebuilding:
 
 | Implementation | Geometry textures | Lighting |
 | --- | --- | --- |
-| LearnOpenGL | RGB32F position, RGB16F normal, RGB8 albedo, Depth32F | Deferred point light |
+| LearnOpenGL (default) | RGB32F position, RGB16F normal, RGB8 albedo, Depth32F | Deferred point light |
 | OGLDev position buffer | RGB32F position, Depth32F | Forward directional light plus AO |
-| OGLDev depth reconstruction (default) | Depth32F only | Forward directional light plus AO |
+| OGLDev depth reconstruction | Depth32F only | Forward directional light plus AO |
 
 Switching releases the previous geometry attachments and allocates only the
 textures required by the new mode. Both OGLDev modes use the same signed 3D kernel,
@@ -73,18 +77,35 @@ visibility power 2 all affect its appearance. Q/E adjusts different quantities:
 LearnOpenGL's spatial radius and OGLDev's depth-range threshold cannot be equated
 by setting them to the same numeric value.
 
+This is a limitation of the OGLDev reference estimator. An isolated plane should
+have full ambient visibility on its exposed side. Counting the plane's own
+interior produces an unwanted dark baseline, so matching the reference shader
+does not make that baseline physically correct. A corner can reduce visibility
+further, but much of the apparent effect is already present on open flat areas.
+With approximately half the samples counted as occluded, the reference's square
+leaves about 25% of the ambient term; diffuse and specular light are unaffected.
+The [LearnOpenGL discussion](https://learnopengl.com/Advanced-Lighting/SSAO)
+describes this gray-wall problem and uses a normal-oriented hemisphere to avoid
+counting the underlying surface. The two OGLDev paths agree with each other and
+the reference in the controlled checks, so the dark baseline is not evidence of
+a remaining depth-reconstruction error.
+
 An actual-scene check at 1280x720, 45-degree FOV, LearnOpenGL radius 0.5, OGLDev
 depth range 1.5, and blur enabled measured the following in a flat-wall region:
 
-| AO implementation | Mean wall visibility | Mean visibility over the scene |
-| --- | --- | --- |
-| LearnOpenGL hemisphere | 1.000000 | 0.991036 |
-| OGLDev stored position | 0.287728 | 0.276403 |
-| OGLDev depth reconstruction | 0.287728 | 0.276414 |
+| AO implementation | Mean wall visibility | Mean corner visibility | Mean visibility over the scene |
+| --- | --- | --- | --- |
+| LearnOpenGL hemisphere | 1.000000 | 0.919076 | 0.991036 |
+| OGLDev stored position | 0.287728 | 0.155672 | 0.276403 |
+| OGLDev depth reconstruction | 0.287728 | 0.155672 | 0.276414 |
 
 The wall region uses x=40%-60%, y=88%-94% of the AO texture with a bottom-left
 origin. These scene-specific values explain the brightness difference; they
-are not universal AO targets. The two OGLDev paths differed by at most 0.000125389
+are not universal AO targets. The corner region uses x=45%-55%, y=84%-86%.
+OGLDev does detect extra corner occlusion (0.288 down to 0.156), but its unwanted
+dark baseline on open walls dominates much of the image. These measurements
+establish reference behavior and local contrast, not physical AO accuracy.
+The two OGLDev paths differed by at most 0.000125389
 in mean AO over the checked images. With shared lighting and AO disabled, all
 three scene images matched exactly outside the live settings panel.
 
