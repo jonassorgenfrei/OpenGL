@@ -43,8 +43,11 @@ The example provides a simple starting point before normal-based lighting calcul
 Separates geometry rendering from the calculation of lighting contributions.
 The geometry pass stores positions, normals, and material information in a G-buffer.
 Later passes read those textures to shade the visible surfaces.
-The source includes LearnOpenGL and OGLDev paths selected by the LEARNOPENGL definition.
+Press I to switch between the LearnOpenGL fullscreen lighting pass and OGLDev light volumes.
+The window title shows the active implementation; F2 toggles fullscreen and windowed mode.
 The OGLDev path uses stencil-tested point-light volumes and additive light accumulation.
+Both paths share a Blinn-Phong point-light shader, attenuation, and radius cutoff.
+They apply the same ambient term once per pixel, so switching preserves the lighting.
 Press D to toggle the debug view and inspect the intermediate rendering data.
 
 ## [Forward Plus](Forward_Plus/)

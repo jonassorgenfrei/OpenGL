@@ -1,8 +1,6 @@
-/* 
+/*
  *	Deferred Shading
  */
-
-#define LEARNOPENGL 0 // 0 ogldev | 1 learnogl
 
 #define GLM_FORCE_SILENT_WARNINGS 1
 
@@ -12,10 +10,6 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
-
-#include "stb_image.h"
-
 #include "modules/shader_m.h"
 #include "modules/camera.h"
 #include "modules/model.h"
@@ -23,21 +17,20 @@
 #include "modules/window.h"
 #include "modules/help_overlay.h"
 
-#include "gBuffer.h"
+#include "deferred_gbuffer.h"
 
 #include <iostream>
 
 // callbacks
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
 void mouse_callback(GLFWwindow* window, double xpos, double ypos);
-// current Mouse position 
+// current Mouse position
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
 void processInput(GLFWwindow *window);
-/* load texture */
-unsigned int loadTexture(const char *path, bool gammaCorrection);
 void renderQuad();
 void renderCube();
 void renderSphere();
+void updateWindowTitle(GLFWwindow* window);
 
 // settings
 const unsigned int SCR_WIDTH = 800;
@@ -51,10 +44,24 @@ bool firstMouse = true;
 
 bool debug = false;
 bool debugKeyPressed = false;
+bool useLightVolumes = true;
+bool implementationKeyPressed = false;
+bool fullscreenKeyPressed = false;
+int windowedX = 0, windowedY = 0;
+int windowedWidth = SCR_WIDTH, windowedHeight = SCR_HEIGHT;
 
-// timing 
+// timing
 float deltaTime = 0.0f; // time between current frame and last frame
 float lastFrame = 0.0f; // time of last frame
+
+unsigned int sphereVAO = 0;
+unsigned int sphereVBO = 0;
+unsigned int sphereEBO = 0;
+unsigned int indexCount = 0;
+unsigned int cubeVAO = 0;
+unsigned int cubeVBO = 0;
+unsigned int quadVAO = 0;
+unsigned int quadVBO = 0;
 
 int main()
 {
@@ -64,8 +71,8 @@ int main()
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-	// Resizable Window 
-	glfwWindowHint(GLFW_RESIZABLE, GL_FALSE);
+	// Resizable Window
+	glfwWindowHint(GLFW_RESIZABLE, GL_TRUE);
 
 #ifdef __APPLE__
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // uncomment this statement to fix compilation on OS X
@@ -73,7 +80,7 @@ int main()
 
 	// glfw window creation
 	// --------------------
-	GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Advanced GL", NULL, NULL);
+	GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Deferred Shading", NULL, NULL);
 	/* creates and configures default framebuffer */
 	if (window == NULL)
 	{
@@ -101,14 +108,16 @@ int main()
 	}
 
 	icon(window);
+	updateWindowTitle(window);
 	sample_help::initialize(window, {
 		{"Esc", "Exit sample"},
-		{"F2", "Switch to fullscreen"},
+		{"F2", "Toggle fullscreen / windowed"},
 		{"Alt + LMB", "Orbit camera"},
 		{"Alt + MMB", "Pan camera"},
 		{"Alt + RMB", "Dolly camera"},
 		{"Mouse wheel", "Zoom camera"},
-		{"D", "Toggle debug view"}
+		{"D", "Toggle G-buffer debug view"},
+		{"I", "Toggle fullscreen / light-volume lighting"}
 	});
 
 	// configure global OpenGL state
@@ -122,8 +131,8 @@ int main()
 	Shader gBufferShader(FileSystem::getSamplePath("shader/gBufferShader.vert").c_str(), FileSystem::getSamplePath("shader/gBufferShader.frag").c_str());
 	Shader lightingPassShader(FileSystem::getSamplePath("shader/lightingPassShader.vert").c_str(), FileSystem::getSamplePath("shader/lightingPassShader.frag").c_str());
 	Shader shaderLightBox(FileSystem::getSamplePath("shader/lightBox.vert").c_str(), FileSystem::getSamplePath("shader/lightBox.frag").c_str());
-	Shader pointLightShader(FileSystem::getSamplePath("shader/pointLightShader.vert").c_str(), FileSystem::getSamplePath("shader/pointLightShader.frag").c_str());
-	Shader dirLightShader(FileSystem::getSamplePath("shader/dirLightShader.vert").c_str(), FileSystem::getSamplePath("shader/dirLightShader.frag").c_str());
+	Shader pointLightShader(FileSystem::getSamplePath("shader/pointLightShader.vert").c_str(), FileSystem::getSamplePath("shader/lightingPassShader.frag").c_str());
+	Shader ambientLightShader(FileSystem::getSamplePath("shader/lightingPassShader.vert").c_str(), FileSystem::getSamplePath("shader/ambientLightShader.frag").c_str());
 	Shader stencilTestShader(FileSystem::getSamplePath("shader/stencilTestShader.vert").c_str(), FileSystem::getSamplePath("shader/stencilTestShader.frag").c_str());
 
 	// load models
@@ -139,81 +148,17 @@ int main()
 	objectPositions.push_back(glm::vec3(-3.0, -3.0, 3.0));
 	objectPositions.push_back(glm::vec3(0.0, -3.0, 3.0));
 	objectPositions.push_back(glm::vec3(3.0, -3.0, 3.0));
-	
-
-	/*Model object(FileSystem::getPath("content/models/backpack/backpack.obj").c_str());
-	std::vector<glm::vec3> objectPositions;
-	objectPositions.push_back(glm::vec3(-3.0, -0.5, -3.0));
-	objectPositions.push_back(glm::vec3(0.0, -0.5, -3.0));
-	objectPositions.push_back(glm::vec3(3.0, -0.5, -3.0));
-	objectPositions.push_back(glm::vec3(-3.0, -0.5, 0.0));
-	objectPositions.push_back(glm::vec3(0.0, -0.5, 0.0));
-	objectPositions.push_back(glm::vec3(3.0, -0.5, 0.0));
-	objectPositions.push_back(glm::vec3(-3.0, -0.5, 3.0));
-	objectPositions.push_back(glm::vec3(0.0, -0.5, 3.0));
-	objectPositions.push_back(glm::vec3(3.0, -0.5, 3.0));
-	*/
-
-	
-	// load textures
-	// -------------
-	// G-Buffer Setup 
-	// --------------
-#if LEARNOPENGL
-	// learnopenGL
-	unsigned int gBuffer;
-	glGenFramebuffers(1, &gBuffer);
-	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
-	unsigned int gPosition, gNormal, gAlbedoSpec;
-
-	// position color buffer
-	glGenTextures(1, &gPosition);
-	glBindTexture(GL_TEXTURE_2D, gPosition);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL); // RGB only 3 Channels !
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPosition, 0);
-
-	// normal color buffer
-	glGenTextures(1, &gNormal);
-	glBindTexture(GL_TEXTURE_2D, gNormal);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL); // RGB only 3 Channels !
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal, 0);
-
-	// color + spec color buffer
-	glGenTextures(1, &gAlbedoSpec);
-	glBindTexture(GL_TEXTURE_2D, gAlbedoSpec);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL); // needs RGBA only 4 Channels !
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedoSpec, 0);
-	// Store Albedo & specular in a single texture!! 
-	// Multiple values can share one texture, which is especially useful in complex pipelines.
-
-	// explicitly tell OpenGL which color attachments to be used (of. FB)
-	unsigned int attachments[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
-	glDrawBuffers(3, attachments);
-
-	// set up render buffer obj. as depth buffer & check for completeness
-	unsigned int rboDepth;
-	glGenRenderbuffers(1, &rboDepth);
-	glBindRenderbuffer(GL_RENDERBUFFER, rboDepth);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, SCR_WIDTH, SCR_HEIGHT);
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboDepth);
-	// finally check if FB is complete
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-		std::cout << "Framebuffer not complete!" << std::endl;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-#else
-	// OpenGLDev
-	GBuffer gBuffer = GBuffer();
-	if (!gBuffer.init(SCR_WIDTH, SCR_HEIGHT)) {
-		std::cout << "Failed to initialise GBuffer" << std::endl;
-		exit(1);
+	// Both lighting implementations consume the same geometry and depth data.
+	int renderWidth = 0, renderHeight = 0;
+	glfwGetFramebufferSize(window, &renderWidth, &renderHeight);
+	DeferredGBuffer gBuffer;
+	if (!gBuffer.init(renderWidth, renderHeight)) {
+		std::cout << "Failed to initialise G-buffer" << std::endl;
+		gBuffer.destroy();
+		sample_help::shutdown();
+		glfwTerminate();
+		return -1;
 	}
-#endif // LEARNOPENGL
 
 	// lighting info
 	// -------------
@@ -236,134 +181,116 @@ int main()
         lightColors.push_back(glm::vec3(rColor, gColor, bColor));
 	}
 
-	// Shader configuration
-	// --------------------
+	// The same light data and fragment shader drive both implementations.
+	const float linear = 0.7f;
+	const float quadratic = 1.8f;
+	const float ambientIntensity = 0.1f;
+	const float specularPower = 16.0f;
+	std::vector<float> lightRadii;
+	for (const glm::vec3& color : lightColors) {
+		float lightMax = std::fmaxf(std::fmaxf(color.r, color.g), color.b);
+		lightRadii.push_back((-linear + std::sqrt(linear * linear
+			- 4.0f * quadratic * (1.0f - (256.0f / 5.0f) * lightMax))) / (2.0f * quadratic));
+	}
+	for (Shader* shader : { &lightingPassShader, &pointLightShader }) {
+		shader->use();
+		shader->setInt("gPosition", 0);
+		shader->setInt("gNormal", 1);
+		shader->setInt("gAlbedoSpec", 2);
+		shader->setFloat("specularPower", specularPower);
+		shader->setFloat("ambientIntensity", ambientIntensity);
+		for (unsigned int i = 0; i < NR_LIGHTS; ++i) {
+			const std::string light = "lights[" + std::to_string(i) + "].";
+			shader->setVec3(light + "Position", lightPositions[i]);
+			shader->setVec3(light + "Color", lightColors[i]);
+			shader->setFloat(light + "Linear", linear);
+			shader->setFloat(light + "Quadratic", quadratic);
+			shader->setFloat(light + "Radius", lightRadii[i]);
+		}
+	}
 	lightingPassShader.use();
-	lightingPassShader.setInt("gPosition", 0);
-	lightingPassShader.setInt("gNormal", 1);
-	lightingPassShader.setInt("gAlbedoSpec", 2);
-
+	lightingPassShader.setInt("lightIndex", -1);
+	ambientLightShader.use();
+	ambientLightShader.setInt("gAlbedoSpec", 2);
+	ambientLightShader.setFloat("ambientIntensity", ambientIntensity);
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 
 	// render loop
 	// -----------
 	while (!glfwWindowShouldClose(window))
 	{
-		// Back-Face Culling
-		glEnable(GL_DEPTH_TEST);
-		glEnable(GL_CULL_FACE);
-		glCullFace(GL_BACK);
-		glFrontFace(GL_CCW);
-		// 
-		// Set frame time
+		glfwPollEvents();
+		processInput(window);
+
 		auto currentFrame = static_cast<float>(glfwGetTime());
 		deltaTime = currentFrame - lastFrame;
 		lastFrame = currentFrame;
 
-		// Check and call events
-		processInput(window);
-
-		// render
-		// ------
-
-		// 1. geometry pass: render all geometric/color data to g-buffer
-#if LEARNOPENGL
-		//learnopenGl
-		glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); // clear the current FBO (G buffer)
-#else 
-		//OpenGLdev
-		gBuffer.startFrame(); // inform GBuffer about the start of new Frames
-
-		// only geometry pass updates the depth buffer
-		glDepthMask(GL_TRUE); // enable writing into depth buffer befoe clearing it!
-		
-		gBuffer.bindForGeomPass(); //setting GBuffer object for writing
-		glEnable(GL_DEPTH_TEST);
-		
-		// prevent anything but this pass from writing into the depth buffer
-		// needs the depth buffer in order to populate the G-Buffer with closest pixels
-		// The lighting pass processes one texel per screen pixel and does not write geometry depth.
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); // clear the current FBO (G buffer)
-	
-				 
-		//glDisable(GL_BLEND); // manipulated elsewhere
-#endif //LEARNOPENGL		
-
-			glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.1f, 100.0f);
-			glm::mat4 view = camera.GetViewMatrix();
-			glm::mat4 model(1.0);
-			gBufferShader.use();
-			gBufferShader.setMat4("projection", projection);
-			gBufferShader.setMat4("view", view);
-			//For each object
-			for (unsigned int i = 0; i < objectPositions.size(); i++) {
-				model = glm::mat4(1.0);
-				model = glm::translate(model, objectPositions[i]);
-				model = glm::scale(model, glm::vec3(0.25f));
-				gBufferShader.setMat4("model", model);
-				object.Draw(gBufferShader);
+		int width = 0, height = 0;
+		glfwGetFramebufferSize(window, &width, &height);
+		if (width <= 0 || height <= 0) {
+			glfwWaitEventsTimeout(0.1); // No rendering or allocations while minimized.
+			continue;
+		}
+		if (width != renderWidth || height != renderHeight) {
+			if (!gBuffer.resize(width, height)) {
+				glfwSetWindowShouldClose(window, true);
+				continue;
 			}
-#if !LEARNOPENGL
-			// When we get here the depth buffer is already populated and the stencil pass
-			// depends on it, but it does not write to it.
-			glDepthMask(GL_FALSE);
+			renderWidth = width;
+			renderHeight = height;
+		}
+		glViewport(0, 0, renderWidth, renderHeight);
 
-#endif
-			glBindFramebuffer(GL_FRAMEBUFFER, 0); // DrawFramebuffer
+		// Establish geometry state independently of the previous lighting path.
+		glEnable(GL_DEPTH_TEST);
+		glDepthMask(GL_TRUE);
+		glDisable(GL_STENCIL_TEST);
+		glStencilMask(0xFF);
+		glDisable(GL_BLEND);
+		glEnable(GL_CULL_FACE);
+		glCullFace(GL_BACK);
+		glFrontFace(GL_CCW);
 
-			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-			// 2. lighting pass: use g-buffer to calculate the scene's lighting
-#if LEARNOPENGL
-			
+		// 1. geometry pass, shared by both implementations.
+		gBuffer.startFrame();
+		gBuffer.bindForGeomPass();
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), (float)renderWidth / (float)renderHeight, 0.1f, 100.0f);
+		glm::mat4 view = camera.GetViewMatrix();
+		glm::mat4 model(1.0);
+		gBufferShader.use();
+		gBufferShader.setMat4("projection", projection);
+		gBufferShader.setMat4("view", view);
+		//For each object
+		for (unsigned int i = 0; i < objectPositions.size(); i++) {
+			model = glm::mat4(1.0);
+			model = glm::translate(model, objectPositions[i]);
+			model = glm::scale(model, glm::vec3(0.25f));
+			gBufferShader.setMat4("model", model);
+			object.Draw(gBufferShader);
+		}
+		// Lighting reads geometry depth but never changes it.
+		glDepthMask(GL_FALSE);
+		glDisable(GL_DEPTH_TEST);
+		gBuffer.bindForLightPass();
+		// 2. lighting pass: use the G-buffer to calculate the scene's lighting.
+		if (!useLightVolumes) {
+
 			//learnOpenGL.com
 			/*
-				Problem unnessary Function calls
+			 * This straightforward implementation evaluates every light in one
+			 * fullscreen pass. It is simple, but performs work for lights that do
+			 * not influence the current pixel.
 			 */
 			// render 2D screen-filled quad & execute an exp. lighting fs on each pixel
 			lightingPassShader.use();
-			// bind all gBuffer Textures
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, gPosition);
-			glActiveTexture(GL_TEXTURE1);
-			glBindTexture(GL_TEXTURE_2D, gNormal);
-			glActiveTexture(GL_TEXTURE2);
-			glBindTexture(GL_TEXTURE_2D, gAlbedoSpec);
 
-			// send light relevant uniforms
-			for (unsigned int i = 0; i < lightPositions.size(); i++)
-			{
-				lightingPassShader.setVec3("lights[" + std::to_string(i) + "].Position", lightPositions[i]);
-				lightingPassShader.setVec3("lights[" + std::to_string(i) + "].Color", lightColors[i]);
-				// update attenuation parameters and calculate radius
-				const float constant = 1.0; // note that we don't send this to the shader, we assume it is always 1.0 (in our case)
-				const float linear = 0.7;
-				const float quadratic = 1.8;
-				lightingPassShader.setFloat("lights[" + std::to_string(i) + "].Linear", linear);
-				lightingPassShader.setFloat("lights[" + std::to_string(i) + "].Quadratic", quadratic);
-				// then calculate radius of light volume/sphere
-				float lightMax = std::fmaxf(std::fmaxf(lightColors[i].r, lightColors[i].g), lightColors[i].b);
-				float radius =
-					(-linear + std::sqrt(linear * linear - 4 * quadratic * (constant - (256.0 / 5.0) * lightMax)))
-					/ (2 * quadratic); // return value roughly between 1.0 and 5.0 (based on light's max intensity)
-				lightingPassShader.setFloat("lights[" + std::to_string(i) + "].Radius", radius);
-	}
 			lightingPassShader.setVec3("viewPos", camera.Position);
-			renderQuad(); // Render Quad to draw on */
+			renderQuad();
 
-			// copy depth information stored in the geometry pass into the default 
-			// framebuffer's depth buffer
-			glBindFramebuffer(GL_READ_FRAMEBUFFER, gBuffer); // specify read buffer
-			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); // write to default framebuffer
-			// blit to default framebuffer. Note that this may or may not work as the internal formats of both the FBO and default framebuffer have to match.
-			// the internal formats are implementation defined. This works on all of my systems, but if it doesn't on yours you'll likely have to write to the
-			// depth buffer in another shader stage (or somehow see to match the default framebuffer's internal format with the FBO's internal format).
-			glBlitFramebuffer(
-				0, 0, SCR_WIDTH, SCR_HEIGHT, 0, 0, SCR_WIDTH, SCR_HEIGHT, GL_DEPTH_BUFFER_BIT, GL_NEAREST
-			); // allows to copy user-defined region of a framebuffer to a user-defined region of another framebuffer
-			glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-#else
+		}
+		else {
 			//OpenGLDev
 
 			/*
@@ -372,11 +299,9 @@ int main()
 			 * only if the stencil passes.
 			 */
 			glEnable(GL_STENCIL_TEST); // enable stencil test
-			
-			gBuffer.bindForReading(); // set Buffer for reading
-			glClear(GL_COLOR_BUFFER_BIT); // clear color buffer
 
-			/* Separate pass-specific shaders avoid a runtime branch in one large shader. */
+
+			// Each sphere evaluates one light using the same BRDF as the fullscreen pass.
 
 			/*
 			 * A simple front-face-only light volume disappears when the camera enters
@@ -390,10 +315,7 @@ int main()
 			pointLightShader.setMat4("projection", projection);
 			pointLightShader.setMat4("view", view);
 			pointLightShader.setVec3("viewPos", camera.Position);
-			pointLightShader.setInt("gPosition", 0);
-			pointLightShader.setInt("gNormal", 1);
-			pointLightShader.setInt("gAlbedoSpec", 2);
-			pointLightShader.setVec2("gScreenSize", glm::vec2(SCR_WIDTH, SCR_HEIGHT));
+
 
 			stencilTestShader.use();
 			stencilTestShader.setMat4("projection", projection);
@@ -405,14 +327,9 @@ int main()
 				/* Setup Point Light Volume */
 				model = glm::mat4(1.0);
 				model = glm::translate(model, lightPositions[i]);
-				const float constant = 1.0; // note that we don't send this to the shader, we assume it is always 1.0 (in our case)
-				const float linear = 0.7;
-				const float quadratic = 1.8;
-				float lightMax = std::fmaxf(std::fmaxf(lightColors[i].r, lightColors[i].g), lightColors[i].b);
-				float radius =
-					(-linear + std::sqrt(linear * linear - 4 * quadratic * (constant - (256.0 / 5.0) * lightMax)))
-					/ (2 * quadratic); // return value roughly between 1.0 and 5.0 (based on light's max intensity)
-				model = glm::scale(model, glm::vec3(radius));
+				// Enclose the analytical sphere despite the proxy's flat triangles.
+				// The fragment shader still applies the exact shared radius cutoff.
+				model = glm::scale(model, glm::vec3(lightRadii[i] * 1.01f));
 
 
 				// 2.5 Begin the stencil pass.
@@ -421,7 +338,7 @@ int main()
 				gBuffer.bindForStencilPass(); // only bind stencil buffer
 				glEnable(GL_DEPTH_TEST);
 
-				glDisable(GL_CULL_FACE); // disable culling because we want to process both, the front and the 
+				glDisable(GL_CULL_FACE); // disable culling because we want to process both, the front and the
 										// back faces on each polygon
 
 				glClear(GL_STENCIL_BUFFER_BIT); // clear stencil buffer
@@ -432,10 +349,9 @@ int main()
 				glStencilOpSeparate(GL_BACK, GL_KEEP, GL_INCR_WRAP, GL_KEEP);
 				glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_DECR_WRAP, GL_KEEP);
 				stencilTestShader.setMat4("model", model);
-				renderSphere(); // render bounding sphere based on the light params 
+				renderSphere(); // render bounding sphere based on the light params
 
-				gBuffer.bindForReadingTex();
-				
+
 				// END Stencil Pass
 
 				// Clear and rebuild stencil for every light. Reusing values would make it
@@ -444,14 +360,14 @@ int main()
 				gBuffer.bindForLightPass(); // setup GBuffer
 				pointLightShader.use();
 
-				glStencilFunc(GL_NOTEQUAL, 0, 0xFF); // set up stencil 
+				glStencilFunc(GL_NOTEQUAL, 0, 0xFF); // set up stencil
 				// test to pass, when the stencil value is not equal to zero
 
-				glDisable(GL_DEPTH_TEST); // disable depth test dont need; on some GPUs performance +
-				/* Blending for both light types, each light Source handled by its own
+				glDisable(GL_DEPTH_TEST); // the stencil test already limits affected pixels
+				/* Blending for both light types, each light source handled by its own
 				   draw call.
-				   Blending: takes a SRCcolor (out of FS) abd a DESTcolor (FB)
-							performs calc. on them
+				   Blending combines a source color (fragment shader) with the
+				   destination color already stored in the framebuffer.
 				 */
 				glEnable(GL_BLEND); // Enable Blending
 				glBlendEquation(GL_FUNC_ADD); // GPU will simply add the source and the destination
@@ -463,138 +379,88 @@ int main()
 				glEnable(GL_CULL_FACE); // enable culling of the front face polygons
 				glCullFace(GL_FRONT); // because the camera may be inside the light volume
 				// and if we do back face culling as normally we will not see the light until we exit its
-				// colume 
-		
+				// volume
+
 				// Render bounding sphere as usual
 				pointLightShader.setMat4("model", model);
-				pointLightShader.setVec3("gPointLight.Base.Color", lightColors[i]);
-				pointLightShader.setFloat("gPointLight.Base.AmbientIntensity", 0.1);
-				pointLightShader.setFloat("gPointLight.Base.DiffuseIntensity", 0.1);
-				pointLightShader.setVec3("gPointLight.Position", lightPositions[i]);
-				pointLightShader.setFloat("gPointLight.Atten.Constant", constant);
-				pointLightShader.setFloat("gPointLight.Atten.Linear", linear);
-				pointLightShader.setFloat("gPointLight.Atten.Exp", quadratic);
+				pointLightShader.setInt("lightIndex", static_cast<int>(i));
 				renderSphere(); // Render bounding sphere for each point light
 				glCullFace(GL_BACK);
-		
+
 				glDisable(GL_BLEND);
 			}
 
-			/*
-			 * The directional light does not need a stencil test because
-			 * its volume is unlimited and the final pass simply copies
-			 * the texture.
-			 */
-			glDisable(GL_STENCIL_TEST); // disable stencil test
-
-			gBuffer.bindForLightPass();
-			// For DIRECTIONAL LIGHTS
-			/* Render Quad from (-1,-1) to (1,1) after Multilication with identity Matrix: after persp. devide and screen space transform 
-				result as Quad from (0,0) to (SCREEN_WIDTH, SCREEN_HEIGHT) */
-			dirLightShader.use();
-			//gBuffer.bindForReadingTex();
-			dirLightShader.setVec3("viewPos", camera.Position);
-			dirLightShader.setInt("gPosition", 0);
-			dirLightShader.setInt("gNormal", 1);
-			dirLightShader.setInt("gAlbedoSpec", 2);
-			dirLightShader.setVec2("gScreenSize", glm::vec2(SCR_WIDTH, SCR_HEIGHT));
-			dirLightShader.setVec3("gDirectionalLight.Base.Color", glm::vec3(1.0,1.0,1.0));
-			dirLightShader.setFloat("gDirectionalLight.Base.AmbientIntensity", 0.05f*2);
-			dirLightShader.setFloat("gDirectionalLight.Base.DiffuseIntensity", 0.05f*2);
-			dirLightShader.setVec3("gDirectionalLight.Direction", glm::vec3(0, 0, -1.0));
+			// Add the same unattenuated ambient term once, after all point lights.
+			glDisable(GL_STENCIL_TEST);
 			glDisable(GL_DEPTH_TEST);
+			gBuffer.bindForLightPass();
+			ambientLightShader.use();
 			glEnable(GL_BLEND);
 			glBlendEquation(GL_FUNC_ADD);
 			glBlendFunc(GL_ONE, GL_ONE);
 			renderQuad();
 			glDisable(GL_BLEND);
-			/* DS FINAL PASS */
-			gBuffer.bindForFinalPass();
-			glBlitFramebuffer(0,0, SCR_WIDTH, SCR_HEIGHT,
-								0,0, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-			// blit from the color buffer inside the G Buffer into the screen
-			// added an intermediate color buffer because:
-			//		the G Buffer combines as a target the values from the depth buffer
-			//		when run the point light pass, we setup the stencil stuff and we need to use
-			//		the values from the depth buffer
-			//		PROBLEM: if we render into the default FBO we wont have access to the 
-			//		depth buffer from the G Buffer
-			//		But the G Buffer must have its own depth buffer, because when we render into 
-			//		its FBO we dont have access to the depth buffer from the default FBO
-			//		SOLUTION: Add a color buffer to render into the GBuffer FBO and in the final pass, blit it to the
-			//		default FBO color buffer
+		}
 
-			// due to complexity of the GBuffer class
+		// Draw markers using the original geometry depth, then present only color.
+		// This avoids depth blits between incompatible framebuffer formats.
+		gBuffer.bindForLightPass();
+		glDisable(GL_STENCIL_TEST);
+		glDisable(GL_BLEND);
+		glEnable(GL_CULL_FACE);
+		glCullFace(GL_BACK);
+		glDepthMask(GL_TRUE);
+		glEnable(GL_DEPTH_TEST);
+		shaderLightBox.use();
+		shaderLightBox.setMat4("projection", projection);
+		shaderLightBox.setMat4("view", view);
+		for (unsigned int i = 0; i < lightPositions.size(); i++) {
+			model = glm::mat4(1.0);
+			model = glm::translate(model, lightPositions[i]);
+			model = glm::scale(model, glm::vec3(0.125f));
+			shaderLightBox.setMat4("model", model);
+			shaderLightBox.setVec3("lightColor", lightColors[i]);
+			renderCube();
+		}
 
-#endif
-			
-			// render all light cubes with forward rendering as we'd normally do
-			shaderLightBox.use();
-			shaderLightBox.setMat4("projection", projection);
-			shaderLightBox.setMat4("view", view);
-			for (unsigned int i = 0; i < lightPositions.size(); i++) {
-				model = glm::mat4(1.0);
-				model = glm::translate(model, lightPositions[i]);
-				model = glm::scale(model, glm::vec3(0.125f));
-				shaderLightBox.setMat4("model", model);
-				shaderLightBox.setVec3("lightColor", lightColors[i]);
-				renderCube();
-			}
-
-			if (debug) {
-				glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); // clear the current FBO (G buffer)
-
-				// draw 4 GBuffer Textures as quads on full screen
-#if LEARNOPENGL
-				glBindFramebuffer(GL_READ_FRAMEBUFFER, gBuffer);
-#else
-				gBuffer.bindForReading(); // SOURCE FBO to be bound to GL_READ_FRAMEBUFFER
-#endif
-				GLsizei HalfWidth = (GLsizei)(SCR_WIDTH / 2.0f);
-				GLsizei HalfHeight = (GLsizei)(SCR_HEIGHT / 2.0f);
-
-
-				// copy from the G buffer textures into the screen 
-#if LEARNOPENGL
-				glReadBuffer(GL_COLOR_ATTACHMENT0);
-#else
-				gBuffer.setReadBuffer(GBuffer::GBUFFER_TEXTURE_TYPE_POSITION); // Bind specific texture to GL_READ_BUFFER (only can copy from a single Texture at a time)
-#endif
-				glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT, // SRC_RECTANGLE
-					0, 0, HalfWidth, HalfHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);// Destination Rectangle; SRC {Color, Depth or Stenticle Buffer}; Handle possible scaling {GL_NEAREST, GL_LINEAR (only for GL_COLOR_BUFFER_BIT)}
-
-#if LEARNOPENGL
-				glReadBuffer(GL_COLOR_ATTACHMENT1);
-#else
-				gBuffer.setReadBuffer(GBuffer::GBUFFER_TEXTURE_TYPE_ALBEDOSPEC);
-#endif
-				glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT,
-					0, HalfHeight, HalfWidth, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-
-#if LEARNOPENGL
-				glReadBuffer(GL_COLOR_ATTACHMENT2);
-#else
-				gBuffer.setReadBuffer(GBuffer::GBUFFER_TEXTURE_TYPE_NORMAL);
-#endif
-				glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT,
-					HalfWidth, HalfHeight, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-
-#if !LEARNOPENGL
-				gBuffer.setReadBuffer(GBuffer::GBUFFER_TEXTURE_TYPE_TEXCOORD);
-				glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT,
-					HalfWidth, 0, SCR_WIDTH, HalfHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-#endif
-			}
+		gBuffer.bindForFinalPass();
+		if (!debug) {
+			glBlitFramebuffer(0, 0, renderWidth, renderHeight,
+				0, 0, renderWidth, renderHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
+		else {
+			glClear(GL_COLOR_BUFFER_BIT);
+			const int halfWidth = renderWidth / 2;
+			const int halfHeight = renderHeight / 2;
+			gBuffer.setReadBuffer(DeferredGBuffer::GBUFFER_TEXTURE_TYPE_POSITION);
+			glBlitFramebuffer(0, 0, renderWidth, renderHeight,
+				0, 0, halfWidth, halfHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+			gBuffer.setReadBuffer(DeferredGBuffer::GBUFFER_TEXTURE_TYPE_ALBEDOSPEC);
+			glBlitFramebuffer(0, 0, renderWidth, renderHeight,
+				0, halfHeight, halfWidth, renderHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+			gBuffer.setReadBuffer(DeferredGBuffer::GBUFFER_TEXTURE_TYPE_NORMAL);
+			glBlitFramebuffer(0, 0, renderWidth, renderHeight,
+				halfWidth, halfHeight, renderWidth, renderHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+			gBuffer.setReadBuffer(DeferredGBuffer::GBUFFER_TEXTURE_TYPE_TEXCOORD);
+			glBlitFramebuffer(0, 0, renderWidth, renderHeight,
+				halfWidth, 0, renderWidth, halfHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		// glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
 		// -------------------------------------------------------------------------------
 		sample_help::render();
 		glfwSwapBuffers(window);
-		glfwPollEvents();
 	}
 
-	// optional: de-allocate all resources once they've outlived their purpose:
-	// ------------------------------------------------------------------------
-	
+	glDeleteVertexArrays(1, &sphereVAO);
+	glDeleteBuffers(1, &sphereVBO);
+	glDeleteBuffers(1, &sphereEBO);
+	glDeleteVertexArrays(1, &cubeVAO);
+	glDeleteBuffers(1, &cubeVBO);
+	glDeleteVertexArrays(1, &quadVAO);
+	glDeleteBuffers(1, &quadVBO);
+	gBuffer.destroy();
+
 	// glfw: terminate, clearing all previously allocated GLFW resources.
 	// ------------------------------------------------------------------
 	sample_help::shutdown();
@@ -604,9 +470,6 @@ int main()
 
 // renderSphere() renders a 1x1 3D sphere in NDC.
 // -------------------------------------------------
-unsigned int sphereVAO = 0;
-unsigned int indexCount;
-
 void renderSphere()
 {
 	// initialize (if necessary)
@@ -614,9 +477,8 @@ void renderSphere()
 	{
 		glGenVertexArrays(1, &sphereVAO);
 
-		unsigned int vbo, ebo;
-		glGenBuffers(1, &vbo);
-		glGenBuffers(1, &ebo);
+		glGenBuffers(1, &sphereVBO);
+		glGenBuffers(1, &sphereEBO);
 
 		std::vector<glm::vec3> positions;
 		std::vector<glm::vec2> uv;
@@ -642,26 +504,17 @@ void renderSphere()
 			}
 		}
 
-		bool oddRow = false;
-		for (int y = 0; y < Y_SEGMENTS; ++y)
-		{
-			if (!oddRow) // even rows: y == 0, y == 2; and so on
-			{
-				for (int x = 0; x <= X_SEGMENTS; ++x)
-				{
-					indices.push_back(y       * (X_SEGMENTS + 1) + x);
-					indices.push_back((y + 1) * (X_SEGMENTS + 1) + x);
-				}
+		// Use outward-facing triangles without strip connectors. Connectors between
+		// latitude rows can overlap the sphere and accumulate a light twice.
+		for (unsigned int y = 0; y < Y_SEGMENTS; ++y) {
+			for (unsigned int x = 0; x < X_SEGMENTS; ++x) {
+				unsigned int topLeft = y * (X_SEGMENTS + 1) + x;
+				unsigned int bottomLeft = (y + 1) * (X_SEGMENTS + 1) + x;
+				indices.insert(indices.end(), {
+					topLeft, topLeft + 1, bottomLeft,
+					topLeft + 1, bottomLeft + 1, bottomLeft
+				});
 			}
-			else
-			{
-				for (int x = X_SEGMENTS; x >= 0; --x)
-				{
-					indices.push_back((y + 1) * (X_SEGMENTS + 1) + x);
-					indices.push_back(y       * (X_SEGMENTS + 1) + x);
-				}
-			}
-			oddRow = !oddRow;
 		}
 		indexCount = (unsigned int)indices.size();
 
@@ -684,9 +537,9 @@ void renderSphere()
 			}
 		}
 		glBindVertexArray(sphereVAO);
-		glBindBuffer(GL_ARRAY_BUFFER, vbo);
+		glBindBuffer(GL_ARRAY_BUFFER, sphereVBO);
 		glBufferData(GL_ARRAY_BUFFER, data.size() * sizeof(float), &data[0], GL_STATIC_DRAW);
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sphereEBO);
 		glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned int), &indices[0], GL_STATIC_DRAW);
 		GLsizei stride = (3 + 2 + 3) * sizeof(float);
 		glEnableVertexAttribArray(0);
@@ -698,14 +551,12 @@ void renderSphere()
 	}
 	// render Cube
 	glBindVertexArray(sphereVAO);
-	glDrawElements(GL_TRIANGLE_STRIP, indexCount, GL_UNSIGNED_INT, 0);
+	glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0);
 	glBindVertexArray(0);
 }
 
 // renderCube() renders a 1x1 3D cube in NDC.
 // -------------------------------------------------
-unsigned int cubeVAO = 0;
-unsigned int cubeVBO = 0;
 void renderCube()
 {
 	// initialize (if necessary)
@@ -715,7 +566,7 @@ void renderCube()
 			// back face
 			-1.0f, -1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 0.0f, 0.0f, // bottom-left
 			 1.0f,  1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 1.0f, 1.0f, // top-right
-			 1.0f, -1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 1.0f, 0.0f, // bottom-right         
+			 1.0f, -1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 1.0f, 0.0f, // bottom-right
 			 1.0f,  1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 1.0f, 1.0f, // top-right
 			-1.0f, -1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 0.0f, 0.0f, // bottom-left
 			-1.0f,  1.0f, -1.0f,  0.0f,  0.0f, -1.0f, 0.0f, 1.0f, // top-left
@@ -736,10 +587,10 @@ void renderCube()
 			// right face
 			 1.0f,  1.0f,  1.0f,  1.0f,  0.0f,  0.0f, 1.0f, 0.0f, // top-left
 			 1.0f, -1.0f, -1.0f,  1.0f,  0.0f,  0.0f, 0.0f, 1.0f, // bottom-right
-			 1.0f,  1.0f, -1.0f,  1.0f,  0.0f,  0.0f, 1.0f, 1.0f, // top-right         
+			 1.0f,  1.0f, -1.0f,  1.0f,  0.0f,  0.0f, 1.0f, 1.0f, // top-right
 			 1.0f, -1.0f, -1.0f,  1.0f,  0.0f,  0.0f, 0.0f, 1.0f, // bottom-right
 			 1.0f,  1.0f,  1.0f,  1.0f,  0.0f,  0.0f, 1.0f, 0.0f, // top-left
-			 1.0f, -1.0f,  1.0f,  1.0f,  0.0f,  0.0f, 0.0f, 0.0f, // bottom-left     
+			 1.0f, -1.0f,  1.0f,  1.0f,  0.0f,  0.0f, 0.0f, 0.0f, // bottom-left
 			// bottom face
 			-1.0f, -1.0f, -1.0f,  0.0f, -1.0f,  0.0f, 0.0f, 1.0f, // top-right
 			 1.0f, -1.0f, -1.0f,  0.0f, -1.0f,  0.0f, 1.0f, 1.0f, // top-left
@@ -750,10 +601,10 @@ void renderCube()
 			// top face
 			-1.0f,  1.0f, -1.0f,  0.0f,  1.0f,  0.0f, 0.0f, 1.0f, // top-left
 			 1.0f,  1.0f , 1.0f,  0.0f,  1.0f,  0.0f, 1.0f, 0.0f, // bottom-right
-			 1.0f,  1.0f, -1.0f,  0.0f,  1.0f,  0.0f, 1.0f, 1.0f, // top-right     
+			 1.0f,  1.0f, -1.0f,  0.0f,  1.0f,  0.0f, 1.0f, 1.0f, // top-right
 			 1.0f,  1.0f,  1.0f,  0.0f,  1.0f,  0.0f, 1.0f, 0.0f, // bottom-right
 			-1.0f,  1.0f, -1.0f,  0.0f,  1.0f,  0.0f, 0.0f, 1.0f, // top-left
-			-1.0f,  1.0f,  1.0f,  0.0f,  1.0f,  0.0f, 0.0f, 0.0f  // bottom-left        
+			-1.0f,  1.0f,  1.0f,  0.0f,  1.0f,  0.0f, 0.0f, 0.0f  // bottom-left
 		};
 		glGenVertexArrays(1, &cubeVAO);
 		glGenBuffers(1, &cubeVBO);
@@ -779,8 +630,6 @@ void renderCube()
 
 // renderQuad() renders a 1x1 XY quad in NDC
 // -----------------------------------------
-unsigned int quadVAO = 0;
-unsigned int quadVBO;
 void renderQuad()
 {
 	if (quadVAO == 0)
@@ -809,22 +658,38 @@ void renderQuad()
 }
 
 
+void updateWindowTitle(GLFWwindow* window)
+{
+	glfwSetWindowTitle(window, useLightVolumes
+		? "Deferred Shading - Light volumes (I to switch)"
+		: "Deferred Shading - Fullscreen lighting (I to switch)");
+}
+
 // process all input: query GLFW whether relevant keys are pressed/released this frame and react accordingly
 // ---------------------------------------------------------------------------------------------------------
 void processInput(GLFWwindow *window)
-{	
+{
 
 	if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, true);
 
-	float cameraSpeed = 2.5f * deltaTime; // adjust accordingly
-	(void)cameraSpeed;
-	if (glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS)
-	{
-		const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
+	const bool fullscreenDown = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
+	if (fullscreenDown && !fullscreenKeyPressed) {
+		if (glfwGetWindowMonitor(window)) {
+			glfwSetWindowMonitor(window, nullptr, windowedX, windowedY,
+				windowedWidth, windowedHeight, GLFW_DONT_CARE);
+		}
+		else {
+			GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+			const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+			if (mode) {
+				glfwGetWindowPos(window, &windowedX, &windowedY);
+				glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+				glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+			}
+		}
 	}
-
+	fullscreenKeyPressed = fullscreenDown;
 	if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS && !debugKeyPressed)
 	{
 		debug = !debug;
@@ -834,14 +699,25 @@ void processInput(GLFWwindow *window)
 	{
 		debugKeyPressed = false;
 	}
+
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS && !implementationKeyPressed)
+	{
+		useLightVolumes = !useLightVolumes;
+		updateWindowTitle(window);
+		implementationKeyPressed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE)
+	{
+		implementationKeyPressed = false;
+	}
 }
 
 // glfw: whenever the mouse moves, this callback is called
 // -------------------------------------------------------
 void mouse_callback(GLFWwindow* window, double xpos, double ypos)
 {
-	//Rotation 
-	if (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS && 
+	//Rotation
+	if (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS &&
 		glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) {
 		if (firstMouse)
 		{
@@ -857,9 +733,9 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos)
 		lastY = ypos;
 
 		camera.rotate((float)xoffset, (float)yoffset);
-	} 
+	}
 
-	//Moving 
+	//Moving
 	if (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS &&
 		glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) {
 		if (firstMouse)
@@ -890,8 +766,8 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos)
 			camera.translate(UP, (float)yoffset*-0.05f);
 		}
 	}
-	
-	//Zoom 
+
+	//Zoom
 	if (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS &&
 		glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
 		if (firstMouse)
@@ -917,14 +793,14 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos)
 	}
 
 	if ((	glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_RELEASE ||
-			glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_RELEASE) && 
+			glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_RELEASE) &&
 		(	glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_RELEASE ||
-			glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_RELEASE) && 
+			glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_RELEASE) &&
 		(	glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_RELEASE ||
 				glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_RELEASE)) {
 		firstMouse = true;
 	}
-	
+
 }
 
 // glfw: whenever the mouse scroll wheel scrolls, this callback is called
@@ -940,57 +816,8 @@ void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
 // ---------------------------------------------------------------------------------------------
 void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
-	// make sure the viewport matches the new window dimensions; note that width and 
+	// make sure the viewport matches the new window dimensions; note that width and
 	// height will be significantly larger than specified on retina displays.
 	(void)window;
 	glViewport(0, 0, width, height);
-}
-
-// utility function for loading a 2D texture from file
-// ---------------------------------------------------
-unsigned int loadTexture(char const *path, bool gammaCorrection)
-{
-	/*
-	 * Specular and normal maps usually contain linear data. Loading them as sRGB corrupts the lighting calculations.
-	 */
-	unsigned int textureID;
-	glGenTextures(1, &textureID);
-
-	int width, height, nrComponents;
-	unsigned char *data = stbi_load(path, &width, &height, &nrComponents, 0);
-	if (data)
-	{
-		GLenum internalFormat = 0;
-		GLenum dataFormat = 0;
-		if (nrComponents == 1) {
-			internalFormat = dataFormat = GL_RED;
-		}
-		else if (nrComponents == 3) {
-			internalFormat = (gammaCorrection) ? GL_SRGB : GL_RGB;	// GL_SRGB => OpenGL will correct image to linear color space
-			dataFormat = GL_RGB;
-		}
-		else if (nrComponents == 4) {
-			internalFormat = (gammaCorrection) ? GL_SRGB_ALPHA : GL_RGBA; // GL_SRGB_ALPHA => OpenGL will correct image to linear color space
-			dataFormat = GL_RGBA;
-		}
-
-		if (internalFormat && dataFormat){
-			glBindTexture(GL_TEXTURE_2D, textureID);
-			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, dataFormat, GL_UNSIGNED_BYTE, data);
-			glGenerateMipmap(GL_TEXTURE_2D);
-
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (internalFormat == GL_RGBA || internalFormat == GL_SRGB_ALPHA) ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (internalFormat == GL_RGBA || internalFormat == GL_SRGB_ALPHA) ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		}
-		stbi_image_free(data);
-	}
-	else
-	{
-		std::cout << "Texture failed to load at path: " << path << std::endl;
-		stbi_image_free(data);
-	}
-
-	return textureID;
 }
