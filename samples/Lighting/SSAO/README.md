@@ -1,7 +1,6 @@
 # Screen-space ambient occlusion
 
-Implements [issue #16](https://github.com/jonassorgenfrei/OpenGL/issues/16),
-including the depth reconstruction described in
+Demonstrates screen-space ambient occlusion, including the depth reconstruction described in
 [OGLDev tutorial 46](https://ogldev.org/www/tutorial46/tutorial46.html).
 Run the `SSAO` target. The window title identifies the active implementation.
 
