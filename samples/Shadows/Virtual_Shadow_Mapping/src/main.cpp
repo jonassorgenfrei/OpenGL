@@ -52,12 +52,19 @@ struct Page
 struct Object { glm::mat4 model; glm::vec3 color; };
 
 Camera camera({12, 9, 16}, {0, 1, 0}, -125, -22);
+float deltaTime = 0.0f;
 double lastMouseX = 0, lastMouseY = 0;
 bool dragging = false;
+// Settings changed by processInput(), shared with the render loop.
+bool streaming = true, residency = false, panels = true, alternateLight = false;
+bool invalidateCache = false;
+int mode = 0, budget = 8, debugMip = 2;
+float lodBias = 0.5f;
 GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Object> sceneObjects;
 
 // Small input, scene drawing, indexing, and error helpers live below main.
+void processInput(GLFWwindow *window);
 void mouseCallback(GLFWwindow *window, double x, double y);
 void scrollCallback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 scale, glm::vec3 color);
@@ -224,9 +231,6 @@ int main()
         TextRenderer text;
         const bool textReady = text.Load(FileSystem::getPath("content/fonts/GO-Regular.ttf"), 18);
 
-        bool streaming = true, residency = false, panels = true, alternateLight = false;
-        int mode = 0, budget = 8, debugMip = 2;
-        float lodBias = 0.5f;
         const char *modes[] = {"ADAPTIVE", "FINEST VIRTUAL", "COARSE ONLY"};
         double previous = glfwGetTime(), nextTitle = 0;
         int rendered = 0, pending = 0, requested = 0, evictions = 0;
@@ -240,33 +244,13 @@ int main()
         // -----------------------------------------------------------------------
         while (!glfwWindowShouldClose(window))
         {
-            sample_input::poll(window);
             const double now = glfwGetTime();
-            const float dt = static_cast<float>(std::min(0.1, now-previous));
+            deltaTime = static_cast<float>(std::min(0.1, now-previous));
             previous = now;
+            processInput(window);
             int width, height;
             glfwGetFramebufferSize(window, &width, &height);
             if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.05); continue; }
-
-            bool invalidateCache = false;
-            const float speed = dt * 10;
-            if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, speed);
-            if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, speed);
-            if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, speed);
-            if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, speed);
-            if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= speed;
-            if (sample_input::down[GLFW_KEY_E]) camera.Position.y += speed;
-            if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({12,9,16}, {0,1,0}, -125,-22);
-            if (sample_input::pressed[GLFW_KEY_T]) mode = (mode+1)%3;
-            if (sample_input::pressed[GLFW_KEY_V]) residency = !residency;
-            if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
-            if (sample_input::pressed[GLFW_KEY_N]) debugMip = (debugMip+1)%Levels;
-            if (sample_input::pressed[GLFW_KEY_SPACE]) streaming = !streaming;
-            if (sample_input::pressed[GLFW_KEY_C]) invalidateCache = true;
-            if (sample_input::pressed[GLFW_KEY_B]) budget = budget == 1 ? 8 : budget == 8 ? 32 : 1;
-            if (sample_input::pressed[GLFW_KEY_L]) { alternateLight = !alternateLight; invalidateCache = true; }
-            if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) lodBias = std::max(-2.0f, lodBias-0.5f);
-            if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) lodBias = std::min(3.0f, lodBias+0.5f);
 
             if (invalidateCache)
             {
@@ -278,6 +262,7 @@ int main()
                     page.slot = -1;
                     page.lastUsed = 0;
                 }
+                invalidateCache = false;
             }
 
             // Keep the light projection fixed while the camera moves, so cached
@@ -557,6 +542,31 @@ int main()
 
 namespace
 {
+// Process keyboard input once per frame, like the other shadow examples.
+// Held keys move the camera; pressed[] toggles settings only on a key-down edge.
+void processInput(GLFWwindow *window)
+{
+    sample_input::poll(window); // Poll events, update key states, and handle Esc.
+    const float speed = deltaTime * 10;
+    if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, speed);
+    if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, speed);
+    if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, speed);
+    if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, speed);
+    if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= speed;
+    if (sample_input::down[GLFW_KEY_E]) camera.Position.y += speed;
+    if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({12,9,16}, {0,1,0}, -125,-22);
+    if (sample_input::pressed[GLFW_KEY_T]) mode = (mode+1)%3;
+    if (sample_input::pressed[GLFW_KEY_V]) residency = !residency;
+    if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
+    if (sample_input::pressed[GLFW_KEY_N]) debugMip = (debugMip+1)%Levels;
+    if (sample_input::pressed[GLFW_KEY_SPACE]) streaming = !streaming;
+    if (sample_input::pressed[GLFW_KEY_C]) invalidateCache = true;
+    if (sample_input::pressed[GLFW_KEY_B]) budget = budget == 1 ? 8 : budget == 8 ? 32 : 1;
+    if (sample_input::pressed[GLFW_KEY_L]) { alternateLight = !alternateLight; invalidateCache = true; }
+    if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) lodBias = std::max(-2.0f, lodBias-0.5f);
+    if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) lodBias = std::min(3.0f, lodBias+0.5f);
+}
+
 void mouseCallback(GLFWwindow *window, double x, double y)
 {
     const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
