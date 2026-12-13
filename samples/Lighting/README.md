@@ -11,7 +11,7 @@ Five hemisphere cones gather indirect light, producing color bleeding onto nearb
 T compares combined, direct-only, indirect-only, and cone-visibility rendering.
 V inspects voxel albedo and radiance; F, N, and brackets inspect horizontal mip slices.
 G switches 64/128 grids, C neutralizes wall colors, and Space moves a box and rebuilds the volume.
-Requires OpenGL 4.3; see the sample README for controls, limitations, and its GPU smoke test.
+Requires OpenGL 4.3; see the sample README for controls and limitations.
 
 ## [Advanced Lighting](Advanced_Lighting/)
 
