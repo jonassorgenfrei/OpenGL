@@ -58,7 +58,7 @@ struct SSAOGBuffer
         const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (!complete)
-            std::cerr << "SSAO geometry framebuffer is incomplete" << std::endl;
+            std::cout << "SSAO geometry framebuffer is incomplete" << std::endl;
         return complete;
     }
 
