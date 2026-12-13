@@ -1,8 +1,9 @@
 # Virtual / Adaptive Shadow Mapping
 
 OpenGL 3.3 sample mapping an 8192 x 8192 virtual shadow map onto 64 cached
-128 x 128 depth pages (4 MiB). Visible receivers request detail; a pinned coarse
-page provides fallback. Setup, paging, rendering, and cleanup appear in `main()`.
+128 x 128 depth pages (4 MiB). Sixteen pinned pages provide a 512 x 512 coarse
+fallback; the remaining 48 cache requested detail. Setup, paging, rendering,
+and cleanup appear in `main()`. Each PCF tap follows the receiver plane to avoid acne.
 
 After [configuring the repository](../../../README.md), build and run:
 

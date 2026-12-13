@@ -6,7 +6,7 @@ Each example is a separate executable with its own source and shader files.
 
 Maps an 8192 x 8192 virtual shadow address space onto 64 cached 128 x 128 depth pages.
 A camera feedback pass requests pages, and screen-space derivatives choose adaptive detail.
-Only newly admitted pages are rendered; a pinned coarse page supplies missing detail.
+Only newly admitted pages are rendered; a pinned 4 x 4 coarse grid supplies missing detail.
 T compares adaptive requests, finest-level virtual requests, and coarse shadows.
 V colors mip levels and fallback, F toggles page-table/cache views, and Space pauses streaming.
 Uses OpenGL 3.3, the shared camera/help modules, and a CPU allocator with synchronous feedback.

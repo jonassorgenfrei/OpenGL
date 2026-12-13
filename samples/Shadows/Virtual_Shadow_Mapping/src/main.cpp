@@ -31,13 +31,15 @@ namespace
 // Software paging uses a small depth array; no full virtual depth image or
 // sparse-texture extension is required.
 constexpr int PageSize = 128;
-// Mip 0 addresses 64 x 64 pages; each next mip halves the grid until mip 6
-// covers the whole light projection with one page. Capacity counts physical
-// layers, so increasing virtual resolution does not allocate a full depth map.
+// Mip 0 addresses 64 x 64 pages. Stop at a 4 x 4 coarse grid: keeping these
+// pages resident guarantees a 512 x 512 fallback across the whole light view.
+// Capacity counts physical layers, including the pinned coarse pages.
 constexpr int VirtualPages = 64;
 constexpr int VirtualSize = PageSize * VirtualPages;
-constexpr int Levels = 7;
-constexpr int TableHeight = VirtualPages * 2 - 1;
+constexpr int Levels = 5;
+constexpr int CoarsePages = VirtualPages >> (Levels - 1);
+constexpr int CoarsePageCount = CoarsePages * CoarsePages;
+constexpr int TableHeight = VirtualPages * 2 - CoarsePages;
 constexpr int Capacity = 64;
 
 struct Page
@@ -128,6 +130,11 @@ int main()
             shader->setInt("shadowPages", 0);
             shader->setInt("pageTable", 1);
         }
+        for (auto *shader : {&sceneShader, &feedbackShader})
+        {
+            shader->use();
+            shader->setInt("coarsestMip", Levels - 1);
+        }
 
         // Set up cube geometry and the static scene.
         // -----------------------------------------
@@ -185,7 +192,7 @@ int main()
                 for (int x = 0; x < side; ++x)
                     pages.push_back({x, y, mip});
         }
-        const int rootPage = mipOffsets[Levels - 1];
+        const int firstCoarsePage = mipOffsets[Levels - 1];
 
         // Allocate physical depth storage and the integer page table.
         // ----------------------------------------------------------
@@ -342,17 +349,22 @@ int main()
             ++cacheFrame;
             rendered = pending = requested = 0;
             std::vector<int> pagesToRender;
-            // The root is pinned to slot 0. Refresh it even while paused so a
-            // cleared cache still has valid shadows. It bypasses the detail budget.
-            if (pages[rootPage].slot < 0)
+            // Pin a 4 x 4 coarse grid in the first 16 slots. A lone 128 x 128
+            // root loses too much detail when fine requests exceed the cache.
+            // Refresh coarse coverage even while paused, outside the detail budget.
+            for (int slot = 0; slot < CoarsePageCount; ++slot)
             {
-                owners[0] = rootPage;
-                pages[rootPage].slot = 0;
-                pagesToRender.push_back(rootPage);
+                const int id = firstCoarsePage + slot;
+                if (pages[id].slot < 0)
+                {
+                    owners[slot] = id;
+                    pages[id].slot = slot;
+                    pagesToRender.push_back(id);
+                }
             }
             std::vector<int> wanted;
-            for (int i = 0; i < static_cast<int>(pages.size()); ++i)
-                if (i != rootPage && pages[i].demand > 0)
+            for (int i = 0; i < firstCoarsePage; ++i)
+                if (pages[i].demand > 0)
                     wanted.push_back(i);
             requested = static_cast<int>(wanted.size());
             std::sort(wanted.begin(), wanted.end(), [&](int a, int b) {
@@ -362,9 +374,8 @@ int main()
             });
             // Protect the complete chosen set before allocating. Otherwise a
             // stationary overloaded view could repeatedly evict its own pages.
-            wanted.resize(std::min(wanted.size(), static_cast<size_t>(Capacity - 1)));
+            wanted.resize(std::min(wanted.size(), static_cast<size_t>(Capacity - CoarsePageCount)));
             std::vector<bool> protectedPage(pages.size(), false);
-            protectedPage[rootPage] = true;
             for (int id : wanted)
             {
                 protectedPage[id] = true;
@@ -383,8 +394,8 @@ int main()
                 }
                 int slot = -1;
                 // Prefer a free layer; otherwise choose the least recently used
-                // layer outside this frame's working set. Never evict the root.
-                for (int s = 1; s < Capacity; ++s)
+                // layer outside this frame's working set. Never evict coarse pages.
+                for (int s = CoarsePageCount; s < Capacity; ++s)
                     if (owners[s] < 0 || (!protectedPage[owners[s]] &&
                         (slot < 0 || pages[owners[s]].lastUsed < pages[owners[slot]].lastUsed)))
                     {
@@ -598,7 +609,7 @@ void renderScene(const Shader &shader)
 int rowOffset(int mip)
 {
     // Stack the mip grids in the page-table texture: their first rows are
-    // 0, 64, 96, 112, 120, 124, 126 (sum of all preceding grid heights).
+    // 0, 64, 96, 112, 120 (sum of all preceding grid heights).
     return 2 * VirtualPages - (2 * VirtualPages >> mip);
 }
 
