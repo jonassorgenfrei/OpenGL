@@ -1,5 +1,8 @@
 #version 330 core
-out vec4 fragmentColor;
+layout (location = 0) out vec4 directOut;
+layout (location = 1) out vec4 indirectOut;
+layout (location = 2) out vec4 positionOut;
+layout (location = 3) out vec4 normalOut;
 in vec3 worldPosition;
 in vec3 worldNormal;
 uniform vec3 baseColor;
@@ -19,6 +22,23 @@ uniform bool shadows;
 uniform int mode; // 0 combined, 1 direct, 2 indirect.
 const float Pi = 3.14159265359;
 
+float compareDepth(ivec2 pixel, float receiverDepth)
+{
+    ivec2 size = textureSize(rsmDepth, 0);
+    if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) return 1.0;
+    return receiverDepth <= texelFetch(rsmDepth, pixel, 0).r ? 1.0 : 0.0;
+}
+
+float bilinearVisibility(vec2 uv, float receiverDepth)
+{
+    // Interpolate comparison results, never interpolate occluder depths.
+    vec2 pixel = uv * vec2(textureSize(rsmDepth, 0)) - 0.5;
+    ivec2 base = ivec2(floor(pixel));
+    vec2 f = fract(pixel);
+    return mix(mix(compareDepth(base, receiverDepth), compareDepth(base + ivec2(1,0), receiverDepth), f.x),
+               mix(compareDepth(base + ivec2(0,1), receiverDepth), compareDepth(base + ivec2(1,1), receiverDepth), f.x), f.y);
+}
+
 float directVisibility(vec3 uvz, vec3 n)
 {
     if (!shadows) return 1.0;
@@ -33,10 +53,7 @@ float directVisibility(vec3 uvz, vec3 n)
         for (int x = -1; x <= 1; ++x)
         {
             vec2 uv = uvz.xy + vec2(x, y) * texel;
-            // Outside the shadow map is unoccluded, not a repeated edge texel.
-            float depth = any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))
-                ? 1.0 : texture(rsmDepth, uv).r;
-            visibility += uvz.z - bias <= depth ? 1.0 : 0.0;
+            visibility += bilinearVisibility(uv, uvz.z - bias);
         }
     return visibility / 9.0;
 }
@@ -44,9 +61,13 @@ float directVisibility(vec3 uvz, vec3 n)
 vec3 gatherIndirect(vec2 center, vec3 n)
 {
     vec3 sum = vec3(0.0);
+    // A different rotation at each pixel breaks up coherent copies of RSM edges.
+    // Interleaved gradient noise distributes angles well within a filter footprint.
+    float angle = 2.0 * Pi * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    mat2 rotation = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
     for (int i = 0; i < sampleCount; ++i)
     {
-        vec2 uv = center + radius * diskSamples[i];
+        vec2 uv = center + radius * rotation * diskSamples[i];
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) continue;
         // Nearest sampling preserves coherent position/normal/flux records.
         vec4 source = texture(rsmPosition, uv);
@@ -61,9 +82,11 @@ vec3 gatherIndirect(vec2 center, vec3 n)
         float geometry = max(dot(sourceNormal, direction), 0.0)
                        * max(dot(n, -direction), 0.0) / max(distanceSquared, 0.09);
         // Lambertian emitter: intensity = reflected flux / pi.
-        sum += texture(rsmFlux, uv).rgb * geometry / Pi;
+        // Radius is sampled uniformly rather than uniformly in disk area.
+        // The inverse-density factor 2*r preserves power while favoring nearby lights.
+        sum += texture(rsmFlux, uv).rgb * geometry / Pi * (2.0 * length(diskSamples[i]));
     }
-    // Uniform-area disk quadrature: inverse UV density is pi*radius^2.
+    // Radial importance sampling: the 2*r above completes the disk Jacobian.
     // Convert that UV area to texels because flux is stored PER TEXEL.
     // Empty and out-of-map samples contribute zero; never renormalize them.
     vec2 size = vec2(textureSize(rsmFlux, 0));
@@ -84,10 +107,11 @@ void main()
         direct = baseColor / Pi * lightIrradiance
                * max(dot(n, lightDirection), 0.0) * directVisibility(uvz, n);
         if (mode != 1 && indirectGain > 0.0)
-            indirect = indirectGain * gatherIndirect(uvz.xy, n);
+            indirect = gatherIndirect(uvz.xy, n);
     }
-    vec3 linearColor = mode == 1 ? direct : mode == 2 ? indirect : direct + indirect;
-    // All material and flux values stay linear until this final display step.
-    vec3 mapped = linearColor / (vec3(1.0) + linearColor);
-    fragmentColor = vec4(pow(mapped, vec3(1.0 / 2.2)), 1.0);
+    // Keep direct light and geometry separate so only indirect light is filtered.
+    directOut = vec4(direct, 1.0);
+    indirectOut = vec4(indirect, 1.0);
+    positionOut = vec4(worldPosition, 1.0);
+    normalOut = vec4(n, 1.0);
 }

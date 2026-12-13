@@ -36,9 +36,10 @@ On Linux/macOS, launch `bin/Shadows/Reflective_Shadow_Mapping`.
 ## Rendering
 
 1. Render the scene from the light into depth, position, normal, and flux textures.
-2. Shade the camera view with PCF direct shadows and a disk of sampled RSM lights.
-3. Apply emitter/receiver cosine factors, inverse-square falloff, and diffuse
-   reflectance, then tone-map the result and draw the selected debug buffer.
+2. Shade the camera view with filtered PCF shadows and a rotated disk of RSM lights,
+   using radial importance sampling to favor nearby emitters.
+3. Filter indirect light using surface positions and normals to preserve edges,
+   then combine with direct light, tone-map, and draw the selected debug buffer.
 
 Flux is scaled by projected texel area; the gather weight compensates for
 texture resolution and sample count. Changing resolution therefore preserves
@@ -46,7 +47,7 @@ approximate brightness. Empty and out-of-map samples contribute zero.
 
 Only light-visible surfaces contribute, and the finite gather radius limits
 transport. Secondary visibility is omitted, so indirect light can leak through
-objects. Low sample counts can show patterns; a 0.3-unit falloff clamp softens
-contact bounce. Gathering runs at full camera resolution each frame.
+objects. Low sample counts can still show noise; a 0.3-unit falloff clamp softens
+contact bounce. Gathering and spatial filtering run at full camera resolution.
 
 Reference: Dachsbacher and Stamminger, [Reflective Shadow Maps, I3D 2005](https://doi.org/10.1145/1053427.1053460).

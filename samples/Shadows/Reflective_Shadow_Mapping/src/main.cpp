@@ -87,7 +87,11 @@ int main()
                            FileSystem::getSamplePath("shader/scene.frag").c_str());
         Shader debugShader(FileSystem::getSamplePath("shader/debug.vert").c_str(),
                            FileSystem::getSamplePath("shader/debug.frag").c_str());
-        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID})
+        Shader filterShader(FileSystem::getSamplePath("shader/debug.vert").c_str(),
+                            FileSystem::getSamplePath("shader/filter.frag").c_str());
+        Shader compositeShader(FileSystem::getSamplePath("shader/debug.vert").c_str(),
+                               FileSystem::getSamplePath("shader/composite.frag").c_str());
+        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID})
         {
             GLint linked = GL_FALSE;
             glGetProgramiv(program, GL_LINK_STATUS, &linked);
@@ -101,6 +105,14 @@ int main()
             shader->setInt("rsmNormal", 2);
             shader->setInt("rsmFlux", 3);
         }
+        filterShader.use();
+        filterShader.setInt("indirectLight", 0);
+        filterShader.setInt("surfacePosition", 1);
+        filterShader.setInt("surfaceNormal", 2);
+        compositeShader.use();
+        compositeShader.setInt("directLight", 0);
+        compositeShader.setInt("indirectLight", 1);
+        compositeShader.setInt("surfacePosition", 2);
 
         // Procedural boxes provide a closed floor, colored walls, and occluders.
         // Exactly the same geometry/materials are used in both rendering passes.
@@ -144,6 +156,17 @@ int main()
         glGenVertexArrays(1, &emptyVAO);
         const GLenum drawBuffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
         const GLint formats[] = {GL_DEPTH_COMPONENT32F, GL_RGBA32F, GL_RGBA16F, GL_RGBA16F};
+        // Camera buffers separate direct/indirect light and surface guides.
+        // Two additional textures hold the horizontal and vertical filter results.
+        GLuint sceneFBO = 0, sceneDepth = 0;
+        std::array<GLuint, 2> filterFBOs{};
+        std::array<GLuint, 6> screenTextures{};
+        glGenFramebuffers(1, &sceneFBO);
+        glGenRenderbuffers(1, &sceneDepth);
+        glGenFramebuffers(2, filterFBOs.data());
+        glGenTextures(6, screenTextures.data());
+        const GLenum sceneBuffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
+        int bufferWidth = 0, bufferHeight = 0;
         const glm::vec3 irradiance(4.0f, 3.8f, 3.5f);
         TextRenderer text;
         const bool textReady = text.Load(FileSystem::getPath("content/fonts/GO-Regular.ttf"), 18);
@@ -170,6 +193,38 @@ int main()
             if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.05); continue; }
             const int size = Resolutions[resolutionIndex], count = SampleCounts[sampleIndex];
             const float projectedTexelArea = 4 * LightExtent * LightExtent / (size * size);
+            const int panelWidth = panels ? std::min(width / 3, 340) : 0;
+            const int sceneWidth = width - panelWidth;
+
+            // Resize camera and filter buffers with the viewport, including panel toggles.
+            if (bufferWidth != sceneWidth || bufferHeight != height)
+            {
+                for (int i = 0; i < 6; ++i)
+                {
+                    glBindTexture(GL_TEXTURE_2D, screenTextures[i]);
+                    glTexImage2D(GL_TEXTURE_2D, 0, i == 2 ? GL_RGBA32F : GL_RGBA16F,
+                                 sceneWidth, height, 0, GL_RGBA, GL_FLOAT, nullptr);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                    glBindFramebuffer(GL_FRAMEBUFFER, i < 4 ? sceneFBO : filterFBOs[i-4]);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, i < 4 ? GL_COLOR_ATTACHMENT0+i : GL_COLOR_ATTACHMENT0,
+                                           GL_TEXTURE_2D, screenTextures[i], 0);
+                    if (i >= 4)
+                        require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+                                "Indirect filter framebuffer is incomplete");
+                }
+                glBindRenderbuffer(GL_RENDERBUFFER, sceneDepth);
+                glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, sceneWidth, height);
+                glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+                glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepth);
+                glDrawBuffers(4, sceneBuffers);
+                require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+                        "Camera lighting framebuffer is incomplete");
+                bufferWidth = sceneWidth;
+                bufferHeight = height;
+            }
 
             // 1. Allocate / resize all RSM attachments together, before rendering.
             // -----------------------------------------------------------------
@@ -194,14 +249,14 @@ int main()
                 allocatedSize = size;
             }
 
-            // 2. Deterministic equal-area disk samples, rebuilt for each count.
-            // --------------------------------------------------------------
+            // 2. Radial importance samples, rotated per camera pixel in the shader.
+            // -------------------------------------------------------------------
             if (uploadedSamples != count)
             {
                 std::array<float, MaxSamples * 2> samples{};
                 for (int i = 0; i < count; ++i)
                 {
-                    const float r = std::sqrt((i + 0.5f) / count);
+                    const float r = (i + 0.5f) / count;
                     const float angle = i * 2.39996323f; // Golden angle.
                     samples[2*i] = r * std::cos(angle);
                     samples[2*i+1] = r * std::sin(angle);
@@ -231,13 +286,10 @@ int main()
 
             // 4. Shade the camera view: PCF direct shadows + diffuse RSM gather.
             // ---------------------------------------------------------------
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glViewport(0, 0, width, height);
-            glClearColor(0.025f, 0.03f, 0.045f, 1);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            const int panelWidth = panels ? std::min(width / 3, 340) : 0;
-            const int sceneWidth = width - panelWidth;
+            glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
             glViewport(0, 0, sceneWidth, height);
+            for (int i = 0; i < 4; ++i) glClearBufferfv(GL_COLOR, i, empty);
+            glClear(GL_DEPTH_BUFFER_BIT);
             for (int i = 0; i < 4; ++i)
             {
                 glActiveTexture(GL_TEXTURE0 + i);
@@ -257,11 +309,51 @@ int main()
             sceneShader.setFloat("shadowTexelDepth", (2 * LightExtent / size) / (LightFar - LightNear));
             renderScene(sceneShader);
 
-            // 5. Inspect RSM records alongside the scene, then draw shared help.
-            // ---------------------------------------------------------------
+            // 5. Filter indirect lighting along matching surfaces, in linear light.
+            // -------------------------------------------------------------------
             glDisable(GL_DEPTH_TEST);
+            glBindVertexArray(emptyVAO);
+            filterShader.use();
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, screenTextures[2]);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, screenTextures[3]);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                glBindFramebuffer(GL_FRAMEBUFFER, filterFBOs[pass]);
+                glActiveTexture(GL_TEXTURE0);
+                glBindTexture(GL_TEXTURE_2D, screenTextures[pass == 0 ? 1 : 4]);
+                glUniform2i(glGetUniformLocation(filterShader.ID, "direction"), pass == 0 ? 1 : 0, pass == 0 ? 0 : 1);
+                glDrawArrays(GL_TRIANGLES, 0, 3);
+            }
+
+            // 6. Combine sharp direct light with filtered bounce, then display.
+            // ---------------------------------------------------------------
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, width, height);
+            glClearColor(0.025f, 0.03f, 0.045f, 1);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            glViewport(0, 0, sceneWidth, height);
+            compositeShader.use();
+            compositeShader.setInt("mode", mode);
+            compositeShader.setFloat("indirectGain", gain);
+            const GLuint compositeTextures[] = {screenTextures[0], screenTextures[5], screenTextures[2]};
+            for (int i = 0; i < 3; ++i)
+            {
+                glActiveTexture(GL_TEXTURE0+i);
+                glBindTexture(GL_TEXTURE_2D, compositeTextures[i]);
+            }
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+
+            // 7. Inspect RSM records alongside the scene, then draw shared help.
+            // ---------------------------------------------------------------
             if (panels)
             {
+                for (int i = 0; i < 4; ++i)
+                {
+                    glActiveTexture(GL_TEXTURE0+i);
+                    glBindTexture(GL_TEXTURE_2D, textures[i]);
+                }
                 const int side = std::max(1, std::min(panelWidth - 20, height - 160));
                 glViewport(sceneWidth + 10, std::max(0, height - side - 100), side, side);
                 debugShader.use();
@@ -312,10 +404,14 @@ int main()
         sample_help::shutdown();
         glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
         glDeleteFramebuffers(1, &rsmFBO);
+        glDeleteTextures(6, screenTextures.data());
+        glDeleteFramebuffers(1, &sceneFBO);
+        glDeleteRenderbuffers(1, &sceneDepth);
+        glDeleteFramebuffers(2, filterFBOs.data());
         glDeleteVertexArrays(1, &emptyVAO);
         glDeleteVertexArrays(1, &cubeVAO);
         glDeleteBuffers(1, &cubeVBO);
-        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID}) glDeleteProgram(program);
+        for (GLuint program : {rsmShader.ID, sceneShader.ID, debugShader.ID, filterShader.ID, compositeShader.ID}) glDeleteProgram(program);
         glfwDestroyWindow(window);
         glfwTerminate();
         return 0;
