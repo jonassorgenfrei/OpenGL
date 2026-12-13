@@ -3,32 +3,6 @@
  *		using the Epic Games' split sum approximation
  */
 
-/**
- * Renders PBR WITH MATERIALS
- */
-#define RENDER_MATERIALS 1
-
-/**
- * Renders the BRDF MAP to SCREEN 
- */
-#define RENDER_BRDF_MAP 0
-
- /**
-  * Use Cube Map As Environment MAP
-  * 0 - DEFAULT HDR
-  * 1 - IRRADIANCE MAP
-  * 2 - PREFILTER (Spec IBL) MAP
-  */
-#define RENDER_ENV_MAP 2
-
-/**
- * Mipmap level to sample from cubemap 
- */
-#if RENDER_ENV_MAP == 2
-	#define RENDER_ENV_PREFILTER_MIPMAP 1.2
-#endif // !RENDER_ENV_MAP == 2
-
-
 #include <glad/glad.h>
 #include <cmath>
 #include <GLFW/glfw3.h>
@@ -48,6 +22,8 @@
 #include "modules/help_overlay.h"
 
 #include <iostream>
+#include <iomanip>
+#include <sstream>
 
 // callbacks
 void framebuffer_size_callback(GLFWwindow* window, int width, int height);
@@ -55,6 +31,7 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos);
 // current Mouse position 
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
 void processInput(GLFWwindow *window);
+void updateWindowTitle(GLFWwindow* window);
 /* load texture */
 unsigned int loadTexture(const char *path, bool gammaCorrection);
 
@@ -76,6 +53,28 @@ bool firstMouse = true;
 // timing 
 float deltaTime = 0.0f; // time between current frame and last frame
 float lastFrame = 0.0f; // time of last frame
+
+// HDR environments
+const char* hdrNames[] = {"Newport loft", "Empty workshop", "Thatch chapel"};
+const char* hdrPaths[] = {
+	"content/images/newport_loft.hdr",
+	"content/images/empty_workshop_2k.hdr",
+	"content/images/thatch_chapel_2k.hdr"
+};
+constexpr int envMaps = sizeof(hdrPaths) / sizeof(hdrPaths[0]);
+int hdrImage = 0;
+bool nextEnvironmentKeyPressed = false;
+bool backgroundKeyPressed = false;
+bool materialsKeyPressed = false;
+bool brdfKeyPressed = false;
+bool decreaseMipKeyPressed = false;
+bool increaseMipKeyPressed = false;
+bool renderMaterials = true;
+bool renderBrdfMap = false;
+// 0: environment, 1: irradiance, 2: prefilter.
+int renderEnvMap = 2;
+float prefilterMip = 1.2f;
+constexpr unsigned int maxMipLevels = 5;
 
 int nrRows = 7;
 int nrColumns = 7;
@@ -133,8 +132,16 @@ int main()
 		{"Alt + LMB", "Orbit camera"},
 		{"Alt + MMB", "Pan camera"},
 		{"Alt + RMB", "Dolly camera"},
-		{"Mouse wheel", "Zoom camera"}
+		{"Mouse wheel", "Zoom camera"},
+		{"1 / 2 / 3", "Select HDRI: loft / workshop / chapel"},
+		{"N", "Next HDRI"},
+		{"M", "Toggle textured materials / sphere grid"},
+		{"B", "Show / hide BRDF lookup texture"},
+		{"I", "Cycle environment / irradiance / prefilter"},
+		{"[ / ]", "Decrease / increase prefilter mip level"}
 	});
+
+	updateWindowTitle(window);
 
 	// configure global OpenGL state
 	// -----------------------------
@@ -155,16 +162,19 @@ int main()
 	Shader brdfShader(FileSystem::getSamplePath("shader/brdf.vert").c_str(), FileSystem::getSamplePath("shader/brdf.frag").c_str());
 	Shader backgroundShader(FileSystem::getSamplePath("shader/background.vert").c_str(), FileSystem::getSamplePath("shader/background.frag").c_str());
 
+	Shader brdfDebugShader(FileSystem::getSamplePath("shader/brdf.vert").c_str(), FileSystem::getSamplePath("shader/brdf_debug.frag").c_str());
+	brdfDebugShader.use();
+	brdfDebugShader.setInt("brdfLUT", 0);
+
 	// textures 
 	// --------
 	pbrShader.use();
-	pbrShader.setInt("irrandianceMap", 0);
+	pbrShader.setInt("irradianceMap", 0);
 	pbrShader.setInt("prefilterMap", 1);
 	pbrShader.setInt("brdfLUT", 2);
 	pbrShader.setVec3("albedo", 0.5f, 0.0f, 0.0f);
 	pbrShader.setFloat("ao", 1.0f);
 
-#if RENDER_MATERIALS == 1
 	pbrTexShader.use();
 	pbrTexShader.setInt("irradianceMap", 0);
 	pbrTexShader.setInt("prefilterMap", 1);
@@ -174,7 +184,6 @@ int main()
 	pbrTexShader.setInt("metallicMap", 5);
 	pbrTexShader.setInt("roughnessMap", 6);
 	pbrTexShader.setInt("aoMap", 7);
-#endif //! RENDER_MATERIALS
 
 	// load PBR material textures
 	// --------------------------
@@ -244,176 +253,190 @@ int main()
 	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, captureRBO);
 
-	// pbr: load the HDR environment map
-	// ---------------------------------
-	stbi_set_flip_vertically_on_load(true);
-	int width, height, nrComponents;
-	float* data = stbi_loadf(FileSystem::getPath("content/images/newport_loft.hdr").c_str(), &width, &height, &nrComponents, 0);
-	unsigned int hdrTexture;
-	if (data)
+	// Each HDRI owns matching diffuse and specular maps; the BRDF LUT is shared.
+	unsigned int envCubemap[envMaps]{};
+	unsigned int irradianceMap[envMaps]{};
+	unsigned int prefilterMap[envMaps]{};
+	for (int envMap = 0; envMap < envMaps; ++envMap)
 	{
-		glGenTextures(1, &hdrTexture);
-		glBindTexture(GL_TEXTURE_2D, hdrTexture);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);	// note: specification texture's data as float
-
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-		stbi_image_free(data);
-	}
-	else {
-		std::cout << "Failed to load HDR image." << std::endl;
-	}
-
-	// pbr: setup cubemap to render to and attach to framebuffer
-	// ---------------------------------------------------------
-	unsigned int envCubemap;
-	glGenTextures(1, &envCubemap);	// generate Cube-Map texture
-	glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);	
-	for (unsigned int i = 0; i < 6; ++i)
-	{
-		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 512, 512, 0, GL_RGB, GL_FLOAT, nullptr);
-	}
-
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); // enable (trilinear filter) pre-filter mipmap sampling (combatting visible dots artifact)
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-	// pbr: set up projection and view matrices for capturing data onto the 6 cubemap face directions
-	// ----------------------------------------------------------------------------------------------
-	glm::mat4 captureProjection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);	// using persp. Matrix with 90 degree FOV
-	glm::mat4 captureViews[] =
-	{
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 1.0f,  0.0f,  0.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(-1.0f,  0.0f,  0.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  1.0f,  0.0f), glm::vec3(0.0f,  0.0f,  1.0f)),
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f, -1.0f,  0.0f), glm::vec3(0.0f,  0.0f, -1.0f)),
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
-		glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(0.0f, -1.0f,  0.0f))
-	};	// setting up 6 different view matrices facing ech side of the cube
-
-	// pbr: convert HDR equirectangular environment map to cubemap equivalent
-	// ----------------------------------------------------------------------
-	equirectangulatToCubemapShader.use();
-	equirectangulatToCubemapShader.setInt("equirectangularMap", 0);
-	equirectangulatToCubemapShader.setMat4("projection", captureProjection);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, hdrTexture);
-	
-	glViewport(0, 0, 512, 512);	// don't forget to configure the viewport to the capture dimensions; note dimension match the envCubeMap setup
-	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
-	for (unsigned int i = 0; i < 6; i++)	// render for 6 faces, switch around the cube
-	{
-		equirectangulatToCubemapShader.setMat4("view", captureViews[i]);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, envCubemap, 0);	// change color attachment each time
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		renderCube();	// render unit cube
-	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	// then let OpenGL generate mipmaps from first mip face (combatting visible dots artifact)
-	glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);
-	glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-
-	// pbr: create an irradiance cubemap, and re-scale capture FBO to irradiance scale.
-	// --------------------------------------------------------------------------------
-	unsigned int irradianceMap;
-	glGenTextures(1, &irradianceMap);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap);
-	for (unsigned int i = 0; i < 6; ++i)
-	{
-		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 32, 32, 0, GL_RGB, GL_FLOAT, nullptr);
-	}
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
-	glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 32, 32);	// use render Buffer for Depth 
-	// 32x32 resolution is enough since the map doesnt have to store a lot of high frequency details
-
-	// pbr: solve diffuse integral by convolution to create an irradieance (cube)map.
-	// ------------------------------------------------------------------------------
-	irradianceShader.use();
-	irradianceShader.setInt("environmentMap", 0);
-	irradianceShader.setMat4("projection", captureProjection);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);	// bind converted cubemap
-
-	glViewport(0, 0, 32, 32);	// don't forget to configure the viewport to the capture dimensions; note dimension fits the irradiance map
-	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
-	for (unsigned int i = 0; i < 6; ++i)	// convolute the environment map for each side of the new cube 
-	{
-		irradianceShader.setMat4("view", captureViews[i]);
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, irradianceMap, 0);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		renderCube();
-	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	// pbr: create a pre-filter cubemap, and re-scale capture FBO to pre-filter scale.
-	// --------------------------------------------------------------------------------
-	unsigned int prefilterMap;
-	glGenTextures(1, &prefilterMap);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap);
-	for (unsigned int i = 0; i < 6; ++i)
-	{
-		// NOTE: resolution of 128x128; may increase witha  larger number of smooth materials
-		glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 128, 128, 0, GL_RGB, GL_FLOAT, nullptr);
-	}
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); // be sure to set minifcation filter to mip_linear 
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	// generate mipmaps for the cubemap so OpenGL automatically allocates the required memory.
-	glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-
-	// pbr: run a quasi monte-carlo simulation on the environment lighting to create a prefilter (cube)map.
-	// ----------------------------------------------------------------------------------------------------
-	prefilterShader.use();
-	prefilterShader.setInt("environmentMap", 0);
-	prefilterShader.setMat4("projection", captureProjection);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);
-
-	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO); // frame buffer 
-	unsigned int maxMipLevels = 5;
-	for (unsigned int mip = 0; mip < maxMipLevels; ++mip)
-	{
-		// NOTE: each allocated mipmap level must have a consistent size, relative
-		// to the one before it.
-		// The width/height/depth of a mipmap level is the width/height/depth of the base level/2^k. (= level*0.5^k)
-		// where k is the mimap level. (k=0 -> base level)
-		// reisze framebuffer according to mip-level size.
-		unsigned int mipWidth = 128 * std::pow(0.5, mip);
-		unsigned int mipHeight = 128 * std::pow(0.5, mip);
+		const std::string path = FileSystem::getPath(hdrPaths[envMap]);
+		std::cout << envMap + 1 << ": " << path << std::endl;
+		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
 		glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
-		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mipWidth, mipHeight); // allocate 
-		glViewport(0, 0, mipWidth, mipHeight); // set viewport accordingly
-
-		float roughness = (float)mip / (float)(maxMipLevels - 1);	// vary roughness over multiple mipmap levels
-		prefilterShader.setFloat("roughness", roughness);			// pass roughness in
-		for (unsigned int i = 0; i < 6; ++i)						// render for all sides of the cubemap
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 512, 512);
+		// pbr: load the HDR environment map
+		// ---------------------------------
+		stbi_set_flip_vertically_on_load(true);
+		int width, height, nrComponents;
+		float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 3);
+		unsigned int hdrTexture = 0;
+		if (data)
 		{
-			prefilterShader.setMat4("view", captureViews[i]);
-			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, prefilterMap, mip);
-			// bind texture to framebuffer, last parameter specifies the mimap level
+			glGenTextures(1, &hdrTexture);
+			glBindTexture(GL_TEXTURE_2D, hdrTexture);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);	// note: specification texture's data as float
 
-			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);	// clear color and frambuffer 
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+			stbi_image_free(data);
+		}
+		else {
+			std::cerr << "Failed to load HDR image: " << path << std::endl;
+			sample_help::shutdown();
+			glfwTerminate();
+			return -1;
+		}
+
+		// pbr: setup cubemap to render to and attach to framebuffer
+		// ---------------------------------------------------------
+		glGenTextures(1, &envCubemap[envMap]);	// generate Cube-Map texture
+		glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[envMap]);
+		for (unsigned int i = 0; i < 6; ++i)
+		{
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 512, 512, 0, GL_RGB, GL_FLOAT, nullptr);
+		}
+
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); // enable (trilinear filter) pre-filter mipmap sampling (combatting visible dots artifact)
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+		// pbr: set up projection and view matrices for capturing data onto the 6 cubemap face directions
+		// ----------------------------------------------------------------------------------------------
+		glm::mat4 captureProjection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 10.0f);	// using persp. Matrix with 90 degree FOV
+		glm::mat4 captureViews[] =
+		{
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 1.0f,  0.0f,  0.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(-1.0f,  0.0f,  0.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  1.0f,  0.0f), glm::vec3(0.0f,  0.0f,  1.0f)),
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f, -1.0f,  0.0f), glm::vec3(0.0f,  0.0f, -1.0f)),
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  0.0f,  1.0f), glm::vec3(0.0f, -1.0f,  0.0f)),
+			glm::lookAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3( 0.0f,  0.0f, -1.0f), glm::vec3(0.0f, -1.0f,  0.0f))
+		};	// setting up 6 different view matrices facing ech side of the cube
+
+		// pbr: convert HDR equirectangular environment map to cubemap equivalent
+		// ----------------------------------------------------------------------
+		equirectangulatToCubemapShader.use();
+		equirectangulatToCubemapShader.setInt("equirectangularMap", 0);
+		equirectangulatToCubemapShader.setMat4("projection", captureProjection);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, hdrTexture);
+
+		glViewport(0, 0, 512, 512);	// don't forget to configure the viewport to the capture dimensions; note dimension match the envCubeMap setup
+		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+		for (unsigned int i = 0; i < 6; i++)	// render for 6 faces, switch around the cube
+		{
+			equirectangulatToCubemapShader.setMat4("view", captureViews[i]);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, envCubemap[envMap], 0);	// change color attachment each time
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+			renderCube();	// render unit cube
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+		glDeleteTextures(1, &hdrTexture);
+
+		// then let OpenGL generate mipmaps from first mip face (combatting visible dots artifact)
+		glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[envMap]);
+		glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+
+		// pbr: create an irradiance cubemap, and re-scale capture FBO to irradiance scale.
+		// --------------------------------------------------------------------------------
+		glGenTextures(1, &irradianceMap[envMap]);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[envMap]);
+		for (unsigned int i = 0; i < 6; ++i)
+		{
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 32, 32, 0, GL_RGB, GL_FLOAT, nullptr);
+		}
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+		glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, 32, 32);	// use render Buffer for Depth
+		// 32x32 resolution is enough since the map doesnt have to store a lot of high frequency details
+
+		// pbr: solve diffuse integral by convolution to create an irradieance (cube)map.
+		// ------------------------------------------------------------------------------
+		irradianceShader.use();
+		irradianceShader.setInt("environmentMap", 0);
+		irradianceShader.setMat4("projection", captureProjection);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[envMap]);	// bind converted cubemap
+
+		glViewport(0, 0, 32, 32);	// don't forget to configure the viewport to the capture dimensions; note dimension fits the irradiance map
+		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+		for (unsigned int i = 0; i < 6; ++i)	// convolute the environment map for each side of the new cube
+		{
+			irradianceShader.setMat4("view", captureViews[i]);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, irradianceMap[envMap], 0);
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
 			renderCube();
 		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+		// pbr: create a pre-filter cubemap, and re-scale capture FBO to pre-filter scale.
+		// --------------------------------------------------------------------------------
+		glGenTextures(1, &prefilterMap[envMap]);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[envMap]);
+		for (unsigned int i = 0; i < 6; ++i)
+		{
+			// NOTE: resolution of 128x128; may increase witha  larger number of smooth materials
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB16F, 128, 128, 0, GL_RGB, GL_FLOAT, nullptr);
+		}
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); // be sure to set minifcation filter to mip_linear
+		glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		// generate mipmaps for the cubemap so OpenGL automatically allocates the required memory.
+		glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+
+		// pbr: run a quasi monte-carlo simulation on the environment lighting to create a prefilter (cube)map.
+		// ----------------------------------------------------------------------------------------------------
+		prefilterShader.use();
+		prefilterShader.setInt("environmentMap", 0);
+		prefilterShader.setMat4("projection", captureProjection);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[envMap]);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO); // frame buffer
+		for (unsigned int mip = 0; mip < maxMipLevels; ++mip)
+		{
+			// NOTE: each allocated mipmap level must have a consistent size, relative
+			// to the one before it.
+			// The width/height/depth of a mipmap level is the width/height/depth of the base level/2^k. (= level*0.5^k)
+			// where k is the mimap level. (k=0 -> base level)
+			// reisze framebuffer according to mip-level size.
+			unsigned int mipWidth = 128 * std::pow(0.5, mip);
+			unsigned int mipHeight = 128 * std::pow(0.5, mip);
+			glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
+			glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, mipWidth, mipHeight); // allocate
+			glViewport(0, 0, mipWidth, mipHeight); // set viewport accordingly
+
+			float roughness = (float)mip / (float)(maxMipLevels - 1);	// vary roughness over multiple mipmap levels
+			prefilterShader.setFloat("roughness", roughness);			// pass roughness in
+			for (unsigned int i = 0; i < 6; ++i)						// render for all sides of the cubemap
+			{
+				prefilterShader.setMat4("view", captureViews[i]);
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, prefilterMap[envMap], mip);
+				// bind texture to framebuffer, last parameter specifies the mimap level
+
+				glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);	// clear color and frambuffer
+				renderCube();
+			}
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
 	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 	// pbr: generate a 2D LUT from the BRDF equations used.
 	// ----------------------------------------------------
@@ -489,124 +512,137 @@ int main()
 		pbrTexShader.setMat4("view", view);
 		pbrTexShader.setVec3("camPos", camera.Position);
 
+		for (Shader* shader : {&pbrShader, &pbrTexShader})
+		{
+			shader->use();
+			for (unsigned int i = 0; i < 4; ++i)
+			{
+				shader->setVec3("lightPositions[" + std::to_string(i) + "]", lightPositions[i]);
+				shader->setVec3("lightColors[" + std::to_string(i) + "]", lightColors[i]);
+			}
+		}
+
 		// bind pre-computed IBL data
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[hdrImage]);
 		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[hdrImage]);
 		glActiveTexture(GL_TEXTURE2);
 		glBindTexture(GL_TEXTURE_2D, brdfLUTTexture);
 
 		glm::mat4 model = glm::mat4(1.0f);
-#if RENDER_MATERIALS == 1
-		pbrTexShader.use();
-		// rusted iron
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(GL_TEXTURE_2D, ironAlbedoMap);
-		glActiveTexture(GL_TEXTURE4);
-		glBindTexture(GL_TEXTURE_2D, ironNormalMap);
-		glActiveTexture(GL_TEXTURE5);
-		glBindTexture(GL_TEXTURE_2D, ironMetallicMap);
-		glActiveTexture(GL_TEXTURE6);
-		glBindTexture(GL_TEXTURE_2D, ironRoughnessMap);
-		glActiveTexture(GL_TEXTURE7);
-		glBindTexture(GL_TEXTURE_2D, ironAOMap);
-
-		model = glm::mat4(1.0f);
-		model = glm::translate(model, glm::vec3(-5.0, 0.0, 2.0));
-		pbrTexShader.setMat4("model", model);
-		renderSphere();
-
-		// gold
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(GL_TEXTURE_2D, goldAlbedoMap);
-		glActiveTexture(GL_TEXTURE4);
-		glBindTexture(GL_TEXTURE_2D, goldNormalMap);
-		glActiveTexture(GL_TEXTURE5);
-		glBindTexture(GL_TEXTURE_2D, goldMetallicMap);
-		glActiveTexture(GL_TEXTURE6);
-		glBindTexture(GL_TEXTURE_2D, goldRoughnessMap);
-		glActiveTexture(GL_TEXTURE7);
-		glBindTexture(GL_TEXTURE_2D, goldAOMap);
-
-		model = glm::mat4(1.0f);
-		model = glm::translate(model, glm::vec3(-3.0, 0.0, 2.0));
-		pbrTexShader.setMat4("model", model);
-		renderSphere();
-
-		// grass
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(GL_TEXTURE_2D, grassAlbedoMap);
-		glActiveTexture(GL_TEXTURE4);
-		glBindTexture(GL_TEXTURE_2D, grassNormalMap);
-		glActiveTexture(GL_TEXTURE5);
-		glBindTexture(GL_TEXTURE_2D, grassMetallicMap);
-		glActiveTexture(GL_TEXTURE6);
-		glBindTexture(GL_TEXTURE_2D, grassRoughnessMap);
-		glActiveTexture(GL_TEXTURE7);
-		glBindTexture(GL_TEXTURE_2D, grassAOMap);
-
-		model = glm::mat4(1.0f);
-		model = glm::translate(model, glm::vec3(-1.0, 0.0, 2.0));
-		pbrShader.setMat4("model", model);
-		renderSphere();
-
-		// plastic
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(GL_TEXTURE_2D, plasticAlbedoMap);
-		glActiveTexture(GL_TEXTURE4);
-		glBindTexture(GL_TEXTURE_2D, plasticNormalMap);
-		glActiveTexture(GL_TEXTURE5);
-		glBindTexture(GL_TEXTURE_2D, plasticMetallicMap);
-		glActiveTexture(GL_TEXTURE6);
-		glBindTexture(GL_TEXTURE_2D, plasticRoughnessMap);
-		glActiveTexture(GL_TEXTURE7);
-		glBindTexture(GL_TEXTURE_2D, plasticAOMap);
-
-		model = glm::mat4(1.0f);
-		model = glm::translate(model, glm::vec3(1.0, 0.0, 2.0));
-		pbrTexShader.setMat4("model", model);
-		renderSphere();
-
-		// wall
-		glActiveTexture(GL_TEXTURE3);
-		glBindTexture(GL_TEXTURE_2D, wallAlbedoMap);
-		glActiveTexture(GL_TEXTURE4);
-		glBindTexture(GL_TEXTURE_2D, wallNormalMap);
-		glActiveTexture(GL_TEXTURE5);
-		glBindTexture(GL_TEXTURE_2D, wallMetallicMap);
-		glActiveTexture(GL_TEXTURE6);
-		glBindTexture(GL_TEXTURE_2D, wallRoughnessMap);
-		glActiveTexture(GL_TEXTURE7);
-		glBindTexture(GL_TEXTURE_2D, wallAOMap);
-
-		model = glm::mat4(1.0f);
-		model = glm::translate(model, glm::vec3(3.0, 0.0, 2.0));
-		pbrTexShader.setMat4("model", model);
-		renderSphere();
-#elif RENDER_MATERIALS == 0
-		pbrShader.use();
-		// render rows*column number of spheres with material properties defined by textures (they all have the same material properties)
-		for (int row = 0; row < nrRows; ++row)
+		if (renderMaterials)
 		{
-			pbrShader.setFloat("metallic", (float)row / (float)nrRows);
-			for (int col = 0; col < nrColumns; ++col)
-			{
-				// we clamp the roughness to 0.025 - 1.0 as perfectly smooth surfaces (roughness of 0.0) tend to look a bit off
-				// on direct lighting.
-				pbrShader.setFloat("roughness", glm::clamp((float)col / (float)nrColumns, 0.05f, 1.0f));
+			pbrTexShader.use();
+			// rusted iron
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, ironAlbedoMap);
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, ironNormalMap);
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, ironMetallicMap);
+			glActiveTexture(GL_TEXTURE6);
+			glBindTexture(GL_TEXTURE_2D, ironRoughnessMap);
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, ironAOMap);
 
-				model = glm::mat4(1.0f);
-				model = glm::translate(model, glm::vec3(
-					(float)(col - (nrColumns / 2)) * spacing,
-					(float)(row - (nrRows / 2)) * spacing,
-					-2.0f
-				));
-				pbrShader.setMat4("model", model);
-				renderSphere();
+			model = glm::mat4(1.0f);
+			model = glm::translate(model, glm::vec3(-5.0, 0.0, 2.0));
+			pbrTexShader.setMat4("model", model);
+			renderSphere();
+
+			// gold
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, goldAlbedoMap);
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, goldNormalMap);
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, goldMetallicMap);
+			glActiveTexture(GL_TEXTURE6);
+			glBindTexture(GL_TEXTURE_2D, goldRoughnessMap);
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, goldAOMap);
+
+			model = glm::mat4(1.0f);
+			model = glm::translate(model, glm::vec3(-3.0, 0.0, 2.0));
+			pbrTexShader.setMat4("model", model);
+			renderSphere();
+
+			// grass
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, grassAlbedoMap);
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, grassNormalMap);
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, grassMetallicMap);
+			glActiveTexture(GL_TEXTURE6);
+			glBindTexture(GL_TEXTURE_2D, grassRoughnessMap);
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, grassAOMap);
+
+			model = glm::mat4(1.0f);
+			model = glm::translate(model, glm::vec3(-1.0, 0.0, 2.0));
+			pbrTexShader.setMat4("model", model);
+			renderSphere();
+
+			// plastic
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, plasticAlbedoMap);
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, plasticNormalMap);
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, plasticMetallicMap);
+			glActiveTexture(GL_TEXTURE6);
+			glBindTexture(GL_TEXTURE_2D, plasticRoughnessMap);
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, plasticAOMap);
+
+			model = glm::mat4(1.0f);
+			model = glm::translate(model, glm::vec3(1.0, 0.0, 2.0));
+			pbrTexShader.setMat4("model", model);
+			renderSphere();
+
+			// wall
+			glActiveTexture(GL_TEXTURE3);
+			glBindTexture(GL_TEXTURE_2D, wallAlbedoMap);
+			glActiveTexture(GL_TEXTURE4);
+			glBindTexture(GL_TEXTURE_2D, wallNormalMap);
+			glActiveTexture(GL_TEXTURE5);
+			glBindTexture(GL_TEXTURE_2D, wallMetallicMap);
+			glActiveTexture(GL_TEXTURE6);
+			glBindTexture(GL_TEXTURE_2D, wallRoughnessMap);
+			glActiveTexture(GL_TEXTURE7);
+			glBindTexture(GL_TEXTURE_2D, wallAOMap);
+
+			model = glm::mat4(1.0f);
+			model = glm::translate(model, glm::vec3(3.0, 0.0, 2.0));
+			pbrTexShader.setMat4("model", model);
+			renderSphere();
+		}
+		else
+		{
+			pbrShader.use();
+			// render rows*column number of spheres with material properties defined by textures (they all have the same material properties)
+			for (int row = 0; row < nrRows; ++row)
+			{
+				pbrShader.setFloat("metallic", (float)row / (float)nrRows);
+				for (int col = 0; col < nrColumns; ++col)
+				{
+					// we clamp the roughness to 0.025 - 1.0 as perfectly smooth surfaces (roughness of 0.0) tend to look a bit off
+					// on direct lighting.
+					pbrShader.setFloat("roughness", glm::clamp((float)col / (float)nrColumns, 0.05f, 1.0f));
+
+					model = glm::mat4(1.0f);
+					model = glm::translate(model, glm::vec3(
+						(float)(col - (nrColumns / 2)) * spacing,
+						(float)(row - (nrRows / 2)) * spacing,
+						-2.0f
+					));
+					pbrShader.setMat4("model", model);
+					renderSphere();
+				}
 			}
 		}
-#endif // ! RENDER_MATERIALS
 
 		pbrShader.use();
 
@@ -634,21 +670,25 @@ int main()
 		backgroundShader.setMat4("view", view);
 
 		glActiveTexture(GL_TEXTURE0);
-#if	RENDER_ENV_MAP == 0
-		glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap);
-#elif RENDER_ENV_MAP == 1
-		glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap); // display irradiance map
-#elif RENDER_ENV_MAP == 2
-		backgroundShader.setFloat("mipmap", RENDER_ENV_PREFILTER_MIPMAP);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap); // display prefilter map
-#endif // !RENDER_ENV_MAP == 1
+		backgroundShader.setFloat("mipmap", renderEnvMap == 2 ? prefilterMip : 0.0f);
+		if (renderEnvMap == 0)
+			glBindTexture(GL_TEXTURE_CUBE_MAP, envCubemap[hdrImage]);
+		else if (renderEnvMap == 1)
+			glBindTexture(GL_TEXTURE_CUBE_MAP, irradianceMap[hdrImage]);
+		else
+			glBindTexture(GL_TEXTURE_CUBE_MAP, prefilterMap[hdrImage]);
 		renderCube();
 
-		// render BRDF map to screen
-#if RENDER_BRDF_MAP == 1
-		brdfShader.use();
-		renderQuad();
-#endif // !RENDER_BRDF_MAP == 1
+		// Display the precomputed LUT without re-running its integration each frame.
+		if (renderBrdfMap)
+		{
+			glDisable(GL_DEPTH_TEST);
+			brdfDebugShader.use();
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, brdfLUTTexture);
+			renderQuad();
+			glEnable(GL_DEPTH_TEST);
+		}
 
 		// glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
 		// -------------------------------------------------------------------------------
@@ -656,6 +696,13 @@ int main()
 		glfwSwapBuffers(window);
 		glfwPollEvents();
 	}
+
+	glDeleteTextures(envMaps, envCubemap);
+	glDeleteTextures(envMaps, irradianceMap);
+	glDeleteTextures(envMaps, prefilterMap);
+	glDeleteTextures(1, &brdfLUTTexture);
+	glDeleteRenderbuffers(1, &captureRBO);
+	glDeleteFramebuffers(1, &captureFBO);
 
 	// glfw: terminate, clearing all previously allocated GLFW resources.
 	// ------------------------------------------------------------------
@@ -677,7 +724,6 @@ void processInput(GLFWwindow *window)
 	if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, true);
 
-	float cameraSpeed = 2.5f * deltaTime; // adjust accordingly
 
 	if (glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS)
 	{
@@ -685,6 +731,86 @@ void processInput(GLFWwindow *window)
 		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
 	}
 
+	const int previousHdrImage = hdrImage;
+	if (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS)
+		hdrImage = 0;
+	if (glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS)
+		hdrImage = 1;
+	if (glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS)
+		hdrImage = 2;
+	bool changed = hdrImage != previousHdrImage;
+
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS && !nextEnvironmentKeyPressed)
+	{
+		hdrImage = (hdrImage + 1) % envMaps;
+		nextEnvironmentKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_RELEASE)
+		nextEnvironmentKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS && !materialsKeyPressed)
+	{
+		renderMaterials = !renderMaterials;
+		materialsKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_M) == GLFW_RELEASE)
+		materialsKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS && !brdfKeyPressed)
+	{
+		renderBrdfMap = !renderBrdfMap;
+		brdfKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_B) == GLFW_RELEASE)
+		brdfKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS && !backgroundKeyPressed)
+	{
+		renderEnvMap = (renderEnvMap + 1) % 3;
+		backgroundKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE)
+		backgroundKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS && !decreaseMipKeyPressed)
+	{
+		prefilterMip = glm::clamp(prefilterMip - 0.2f, 0.0f, float(maxMipLevels - 1));
+		decreaseMipKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_RELEASE)
+		decreaseMipKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS && !increaseMipKeyPressed)
+	{
+		prefilterMip = glm::clamp(prefilterMip + 0.2f, 0.0f, float(maxMipLevels - 1));
+		increaseMipKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_RELEASE)
+		increaseMipKeyPressed = false;
+
+	if (changed)
+		updateWindowTitle(window);
+
+}
+
+void updateWindowTitle(GLFWwindow* window)
+{
+	const char* backgrounds[] = {"Environment", "Irradiance", "Prefilter"};
+	std::ostringstream title;
+	title << "PBR - Specular IBL | " << hdrNames[hdrImage]
+		<< " | " << (renderMaterials ? "Materials" : "Sphere grid")
+		<< " | " << backgrounds[renderEnvMap];
+	if (renderEnvMap == 2)
+		title << " mip " << std::fixed << std::setprecision(1) << prefilterMip;
+	if (renderBrdfMap)
+		title << " | BRDF LUT";
+	glfwSetWindowTitle(window, title.str().c_str());
 }
 
 // glfw: whenever the mouse moves, this callback is called
