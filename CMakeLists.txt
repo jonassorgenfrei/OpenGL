@@ -89,6 +89,7 @@ set(PBR
 set(Shadows
     Cascaded_Shadow_Mapping
     Point_Shadows
+    Reflective_Shadow_Mapping
     Shadow_Mapping
     Shadow_Volumes
     Virtual_Shadow_Mapping
