@@ -11,7 +11,6 @@
 #include "modules/camera.h"
 #include "modules/filesystem.h"
 #include "modules/help_overlay.h"
-#include "modules/sample_input.h"
 #include "modules/shader_m.h"
 #include "modules/window.h"
 
@@ -31,13 +30,33 @@ constexpr glm::vec3 VolumeMin(-5, -1, -5);
 constexpr float VolumeSize = 10;
 constexpr int MaxBoxes = 16; // Also the uniform-array size in voxelize.comp.
 struct Box { glm::vec3 center, size, color; float emission = 0; };
+
+// Settings and keyboard toggles, as in the other lighting examples.
+constexpr unsigned int SCR_WIDTH = 1280;
+constexpr unsigned int SCR_HEIGHT = 800;
+bool dirty = true, neutral = false, alternateLight = false, animate = false, panel = true;
+int resolution = 64, mip = 0, mode = 0, view = 0;
+float slice = 0.2f, giStrength = 1.0f;
+bool resetKeyPressed = false, modeKeyPressed = false, viewKeyPressed = false;
+bool panelKeyPressed = false, mipKeyPressed = false, gridKeyPressed = false;
+bool lightKeyPressed = false, colorKeyPressed = false, animationKeyPressed = false;
+
+// Camera and timing.
 Camera camera({0, 3.2f, 11}, {0, 1, 0}, -90, -12);
-double lastMouseX = 0, lastMouseY = 0;
-bool dragging = false;
+double lastX = SCR_WIDTH / 2.0, lastY = SCR_HEIGHT / 2.0;
+bool firstMouse = true;
+int lastMouseButton = -1;
+float deltaTime = 0;
+double lastFrame = 0;
 GLuint cubeVAO = 0, cubeVBO = 0;
 
-void mouseCallback(GLFWwindow *window, double x, double y);
-void scrollCallback(GLFWwindow *, double, double y);
+// Callbacks and input handling.
+void framebuffer_size_callback(GLFWwindow *window, int width, int height);
+void mouse_callback(GLFWwindow *window, double xpos, double ypos);
+void scroll_callback(GLFWwindow *window, double xoffset, double yoffset);
+void processInput(GLFWwindow *window);
+
+// Scene drawing and capture helpers.
 void renderScene(const Shader &shader, const std::vector<Box> &boxes, bool neutral);
 void require(bool condition, const char *message);
 void capture(const std::string &path, int width, int height);
@@ -61,7 +80,7 @@ int main(int argc, char **argv)
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-        window = glfwCreateWindow(1280, 800,
+        window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT,
                                   "Voxel Global Illumination", nullptr, nullptr);
         require(window != nullptr, "OpenGL 4.3 is required (compute shaders and image load/store)");
         glfwMakeContextCurrent(window);
@@ -69,13 +88,15 @@ int main(int argc, char **argv)
                 "Could not load OpenGL functions");
         require(GLAD_GL_VERSION_4_3 != 0, "The driver does not provide OpenGL 4.3");
         glfwSwapInterval(1);
-        glfwSetFramebufferSizeCallback(window, sample_window::framebuffer_size_callback);
-        glfwSetCursorPosCallback(window, mouseCallback);
-        glfwSetScrollCallback(window, scrollCallback);
+        glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
+        glfwSetCursorPosCallback(window, mouse_callback);
+        glfwSetScrollCallback(window, scroll_callback);
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
         icon(window);
         std::cout << "OpenGL: " << glGetString(GL_VERSION) << " | " << glGetString(GL_RENDERER) << '\n';
         sample_help::initialize(window, {{"Esc", "Exit sample"}, {"WASD / Q E", "Move / down and up"},
-            {"Hold RMB / wheel", "Look / zoom"}, {"R", "Reset camera"},
+            {"Alt + LMB", "Rotate camera"}, {"Alt + MMB", "Pan camera"},
+            {"Alt + RMB", "Dolly camera"}, {"Mouse wheel", "Zoom camera"}, {"R", "Reset camera"},
             {"T", "GI + direct / direct / indirect / occlusion"},
             {"V", "Scene / voxel albedo / voxel radiance"}, {"F", "Show / hide horizontal slice"},
             {"N", "Cycle slice mip"}, {"[ / ]", "Lower / raise slice"},
@@ -151,44 +172,27 @@ int main(int argc, char **argv)
         glGenVertexArrays(1, &emptyVAO);
         TextRenderer text;
         const bool textReady = text.Load(FileSystem::getPath("content/fonts/GO-Regular.ttf"), 18);
-        bool dirty = true, neutral = false, alternateLight = false, animate = false, panel = true;
-        int resolution = 64, allocatedResolution = 0, mip = 0, mode = 0, view = 0;
-        float slice = 0.2f, giStrength = 1.0f, animationTime = 0;
+        int allocatedResolution = 0;
+        float animationTime = 0;
         unsigned int rebuilds = 0;
         int frame = 0;
-        double previous = glfwGetTime(), nextTitle = 0;
+        double nextTitle = 0;
+        lastFrame = glfwGetTime();
         const char *modes[] = {"direct + voxel GI", "direct only", "indirect only", "cone visibility"};
         const char *views[] = {"scene", "voxel albedo", "voxel radiance"};
         glEnable(GL_DEPTH_TEST);
 
         while (!glfwWindowShouldClose(window))
         {
-            sample_input::poll(window);
+            // Per-frame timing and keyboard input.
+            glfwPollEvents();
             const double now = glfwGetTime();
-            const float dt = static_cast<float>(std::min(now - previous, 0.05));
-            previous = now;
-            if (sample_input::down[GLFW_KEY_W]) camera.ProcessKeyboard(FORWARD, dt);
-            if (sample_input::down[GLFW_KEY_S]) camera.ProcessKeyboard(BACKWARD, dt);
-            if (sample_input::down[GLFW_KEY_A]) camera.ProcessKeyboard(LEFT, dt);
-            if (sample_input::down[GLFW_KEY_D]) camera.ProcessKeyboard(RIGHT, dt);
-            if (sample_input::down[GLFW_KEY_Q]) camera.ProcessKeyboard(DOWN, dt);
-            if (sample_input::down[GLFW_KEY_E]) camera.ProcessKeyboard(UP, dt);
-            if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({0,3.2f,11}, {0,1,0}, -90, -12);
-            if (sample_input::pressed[GLFW_KEY_T]) mode = (mode + 1) % 4;
-            if (sample_input::pressed[GLFW_KEY_V]) view = (view + 1) % 3;
-            if (sample_input::pressed[GLFW_KEY_F]) panel = !panel;
-            if (sample_input::pressed[GLFW_KEY_N]) mip = (mip + 1) % (resolution == 64 ? 7 : 8);
-            if (sample_input::down[GLFW_KEY_LEFT_BRACKET]) slice = std::max(0.0f, slice - dt * 0.25f);
-            if (sample_input::down[GLFW_KEY_RIGHT_BRACKET]) slice = std::min(1.0f, slice + dt * 0.25f);
-            if (sample_input::down[GLFW_KEY_MINUS]) giStrength = std::max(0.0f, giStrength - dt);
-            if (sample_input::down[GLFW_KEY_EQUAL]) giStrength = std::min(4.0f, giStrength + dt);
-            if (sample_input::pressed[GLFW_KEY_G]) { resolution = resolution == 64 ? 128 : 64; dirty = true; mip = 0; }
-            if (sample_input::pressed[GLFW_KEY_L]) { alternateLight = !alternateLight; dirty = true; }
-            if (sample_input::pressed[GLFW_KEY_C]) { neutral = !neutral; dirty = true; }
-            if (sample_input::pressed[GLFW_KEY_SPACE]) animate = !animate;
+            deltaTime = static_cast<float>(std::min(now - lastFrame, 0.05));
+            lastFrame = now;
+            processInput(window);
             if (animate)
             {
-                animationTime += dt;
+                animationTime += deltaTime;
                 boxes[5].center.x = 1.4f + 1.1f * std::sin(animationTime);
                 dirty = true;
             }
@@ -376,15 +380,114 @@ int main(int argc, char **argv)
 
 namespace
 {
-void mouseCallback(GLFWwindow *window, double x, double y)
+// Process keyboard input once per frame; toggles fire once per key press.
+void processInput(GLFWwindow *window)
 {
-    const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-    if (down && dragging)
-        camera.ProcessMouseMovement(static_cast<float>(x-lastMouseX), static_cast<float>(lastMouseY-y));
-    dragging = down;
-    lastMouseX = x; lastMouseY = y;
+    if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+        glfwSetWindowShouldClose(window, true);
+
+    const float cameraSpeed = camera.MovementSpeed * deltaTime;
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) camera.translate(FORWARD, cameraSpeed);
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) camera.translate(BACKWARD, cameraSpeed);
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) camera.translate(LEFT, cameraSpeed);
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) camera.translate(RIGHT, cameraSpeed);
+    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) camera.translate(DOWN, cameraSpeed);
+    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) camera.translate(UP, cameraSpeed);
+
+    const bool resetDown = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
+    if (resetDown && !resetKeyPressed) camera = Camera({0,3.2f,11}, {0,1,0}, -90, -12);
+    resetKeyPressed = resetDown;
+
+    const bool modeDown = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
+    if (modeDown && !modeKeyPressed) mode = (mode + 1) % 4;
+    modeKeyPressed = modeDown;
+
+    const bool viewDown = glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS;
+    if (viewDown && !viewKeyPressed) view = (view + 1) % 3;
+    viewKeyPressed = viewDown;
+
+    const bool panelDown = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
+    if (panelDown && !panelKeyPressed) panel = !panel;
+    panelKeyPressed = panelDown;
+
+    const bool mipDown = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
+    if (mipDown && !mipKeyPressed) mip = (mip + 1) % (resolution == 64 ? 7 : 8);
+    mipKeyPressed = mipDown;
+
+    const bool gridDown = glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS;
+    if (gridDown && !gridKeyPressed)
+    {
+        resolution = resolution == 64 ? 128 : 64;
+        mip = 0;
+        dirty = true;
+    }
+    gridKeyPressed = gridDown;
+
+    const bool lightDown = glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS;
+    if (lightDown && !lightKeyPressed) { alternateLight = !alternateLight; dirty = true; }
+    lightKeyPressed = lightDown;
+
+    const bool colorDown = glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
+    if (colorDown && !colorKeyPressed) { neutral = !neutral; dirty = true; }
+    colorKeyPressed = colorDown;
+
+    const bool animationDown = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+    if (animationDown && !animationKeyPressed) animate = !animate;
+    animationKeyPressed = animationDown;
+
+    // Continuous adjustments remain proportional to frame time.
+    if (glfwGetKey(window, GLFW_KEY_LEFT_BRACKET) == GLFW_PRESS) slice = std::max(0.0f, slice - deltaTime * 0.25f);
+    if (glfwGetKey(window, GLFW_KEY_RIGHT_BRACKET) == GLFW_PRESS) slice = std::min(1.0f, slice + deltaTime * 0.25f);
+    if (glfwGetKey(window, GLFW_KEY_MINUS) == GLFW_PRESS) giStrength = std::max(0.0f, giStrength - deltaTime);
+    if (glfwGetKey(window, GLFW_KEY_EQUAL) == GLFW_PRESS) giStrength = std::min(4.0f, giStrength + deltaTime);
 }
-void scrollCallback(GLFWwindow *, double, double y) { camera.ProcessMouseScroll(static_cast<float>(y)); }
+
+// GLFW mouse callback: match the lighting examples' Alt + drag camera controls.
+void mouse_callback(GLFWwindow *window, double xpos, double ypos)
+{
+    const bool alt = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS;
+    int button = -1;
+    if (alt && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) button = GLFW_MOUSE_BUTTON_LEFT;
+    else if (alt && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS) button = GLFW_MOUSE_BUTTON_MIDDLE;
+    else if (alt && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) button = GLFW_MOUSE_BUTTON_RIGHT;
+    if (button < 0)
+    {
+        firstMouse = true;
+        lastMouseButton = -1;
+        return;
+    }
+    // Starting or switching drags must not reuse an old cursor position.
+    if (firstMouse || button != lastMouseButton)
+    {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+    }
+    const float xoffset = static_cast<float>(xpos - lastX);
+    const float yoffset = static_cast<float>(lastY - ypos);
+    lastX = xpos;
+    lastY = ypos;
+    lastMouseButton = button;
+
+    if (button == GLFW_MOUSE_BUTTON_LEFT) camera.rotate(xoffset, yoffset);
+    else if (button == GLFW_MOUSE_BUTTON_MIDDLE)
+    {
+        camera.translate(LEFT, xoffset * 0.05f);
+        camera.translate(DOWN, yoffset * 0.05f);
+    }
+    else camera.translate(FORWARD, xoffset * 0.05f);
+}
+
+// GLFW scroll and framebuffer-size callbacks.
+void scroll_callback(GLFWwindow *, double, double yoffset)
+{
+    camera.ProcessMouseScroll(static_cast<float>(yoffset));
+}
+
+void framebuffer_size_callback(GLFWwindow *, int width, int height)
+{
+    glViewport(0, 0, width, height);
+}
 
 void renderScene(const Shader &shader, const std::vector<Box> &boxes, bool neutral)
 {

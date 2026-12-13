@@ -21,7 +21,8 @@ Optional `--capture image.ppm` saves frame 30 and continues running.
 | Control | Action |
 | --- | --- |
 | WASD / Q E | Move / down and up |
-| Hold right mouse / wheel | Look / zoom |
+| Alt + left / middle / right mouse | Rotate / pan / dolly camera |
+| Mouse wheel | Zoom |
 | R | Reset camera |
 | T | Combined / direct / indirect / cone visibility |
 | V | Scene / voxel albedo / voxel radiance |
@@ -42,8 +43,9 @@ The numbered steps in `main()` allocate the volumes, voxelize axis-aligned
 boxes, inject shadowed direct light and emission, generate radiance/opacity
 mips, and gather indirect light with five hemisphere cones. Wider cone
 footprints sample coarser mips. The volume is reused until geometry, materials,
-lighting, or grid resolution changes. Camera, input, shaders, and help use the
-shared modules.
+lighting, or grid resolution changes. Keyboard input is handled in
+`processInput()`, with separate mouse, scroll, and resize callbacks as in the
+other lighting examples. Camera, shaders, and help use the shared modules.
 
 This example supports procedural boxes and one diffuse bounce. Coarse voxels,
 isotropic filtering, and ray offsets can cause light leakage, blocky shadows,
