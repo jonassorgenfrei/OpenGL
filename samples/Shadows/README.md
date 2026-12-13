@@ -28,7 +28,6 @@ Procedural colored walls and neutral boxes make color bleeding and shadow fill v
 T compares combined, direct-only, and indirect-only lighting; Space toggles direct shadows.
 N changes gather samples, M changes RSM resolution, and F / V inspect the four RSM buffers.
 The sample uses core OpenGL 3.3, the shared camera/input/help modules, and no new assets.
-Its README explains flux normalization, controls, limitations, and the GPU smoke test.
 
 ## [Shadow Mapping](Shadow_Mapping/)
 

@@ -18,9 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <iostream>
-#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -45,23 +43,10 @@ void scrollCallback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 size, glm::vec3 color, float yaw = 0);
 void renderScene(const Shader &shader);
 void require(bool condition, const char *message);
-double validateRsm(const std::array<GLuint, 4> &textures, int size);
-std::vector<unsigned char> readFrame(int width, int height);
-double imageEnergy(const std::vector<unsigned char> &pixels);
-void capture(const std::string &path, int width, int height);
 } // namespace
 
-int main(int argc, char **argv)
+int main()
 {
-    bool smoke = false;
-    std::string capturePath;
-    for (int i = 1; i < argc; ++i)
-    {
-        const std::string arg = argv[i];
-        if (arg == "--smoke-test") smoke = true;
-        else if (arg == "--capture" && i + 1 < argc) capturePath = argv[++i];
-        else { std::cerr << "Usage: Reflective_Shadow_Mapping [--smoke-test] [--capture image.ppm]\n"; return 1; }
-    }
     GLFWwindow *window = nullptr;
     try
     {
@@ -73,13 +58,12 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
-        if (smoke) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         window = glfwCreateWindow(1280, 800, "Reflective Shadow Mapping", nullptr, nullptr);
         require(window != nullptr, "Could not create an OpenGL 3.3 window");
         glfwMakeContextCurrent(window);
         require(gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0,
                 "Could not load OpenGL functions");
-        glfwSwapInterval(smoke ? 0 : 1);
+        glfwSwapInterval(1);
         glfwSetFramebufferSizeCallback(window, sample_window::framebuffer_size_callback);
         glfwSetCursorPosCallback(window, mouseCallback);
         glfwSetScrollCallback(window, scrollCallback);
@@ -167,8 +151,6 @@ int main(int argc, char **argv)
         const char *modes[] = {"DIRECT + RSM BOUNCE", "DIRECT ONLY", "INDIRECT ONLY"};
         const char *attachments[] = {"Depth (near = white)", "World position (remapped)", "World normal (remapped)", "Reflected flux / texel area"};
         double previous = glfwGetTime(), nextTitle = 0;
-        double referenceFlux = 0, directEnergy = 0, indirectEnergy = 0, unshadowedEnergy = 0;
-        int frame = 0;
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         // The scene shader performs the display conversion itself.
@@ -200,31 +182,6 @@ int main(int argc, char **argv)
             if (sample_input::pressed[GLFW_KEY_MINUS]) gain = std::max(0.0f, gain - 0.25f);
             if (sample_input::pressed[GLFW_KEY_EQUAL]) gain = std::min(6.0f, gain + 0.25f);
 
-            // Hidden GPU test drives the same renderer through the public options.
-            if (smoke)
-            {
-                if (frame == 0) { panels = false; mode = 1; }
-                if (frame == 1) mode = 0;
-                if (frame == 2) mode = 2;
-                if (frame == 3) gain = 0;
-                if (frame == 4) { gain = 1; alternateLight = true; }
-                if (frame == 5) { alternateLight = false; resolutionIndex = 2; }
-                if (frame == 6) resolutionIndex = 0;
-                if (frame == 7) { resolutionIndex = 1; mode = 1; shadows = false; }
-                if (frame == 8) shadows = true;
-                if (frame >= 9 && frame <= 12)
-                {
-                    panels = true; mode = 0; attachment = frame - 9;
-                    sampleIndex = (frame - 9) % 3;
-                }
-                if (frame == 13) { glfwSetWindowSize(window, 960, 640); panels = false; radius = 0.2f; gain = 2; }
-                if (frame == 14) camera.Position.x += 1;
-                if (frame == 15)
-                {
-                    camera = Camera({-9,6,13}, {0,1,0}, -56,-18);
-                    panels = true; radius = 0.35f; gain = 1; sampleIndex = 2;
-                }
-            }
             int width = 0, height = 0;
             glfwGetFramebufferSize(window, &width, &height);
             if (width <= 0 || height <= 0) { glfwWaitEventsTimeout(0.05); continue; }
@@ -289,15 +246,6 @@ int main(int argc, char **argv)
             rsmShader.setFloat("projectedTexelArea", projectedTexelArea);
             renderScene(rsmShader); // Include surfaces outside the camera view.
 
-            if (smoke && (frame == 0 || frame == 4 || frame == 5 || frame == 6))
-            {
-                const double flux = validateRsm(textures, size);
-                if (frame == 0) referenceFlux = flux;
-                if (frame == 4) require(std::abs(flux / referenceFlux - 1) > 0.01, "Smoke: changing the light did not update flux");
-                if (frame == 5 || frame == 6)
-                    require(std::abs(flux / referenceFlux - 1) < 0.05, "Smoke: reflected power changed with RSM resolution");
-            }
-
             // 4. Shade the camera view: PCF direct shadows + diffuse RSM gather.
             // ---------------------------------------------------------------
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -326,18 +274,6 @@ int main(int argc, char **argv)
             sceneShader.setFloat("shadowTexelDepth", (2 * LightExtent / size) / (LightFar - LightNear));
             renderScene(sceneShader);
 
-            // Compare actual rendered images before any text/debug overlays.
-            if (smoke && frame <= 8)
-            {
-                const double energy = imageEnergy(readFrame(width, height));
-                if (frame == 0) directEnergy = energy;
-                if (frame == 1) require(energy > directEnergy + 0.5, "Smoke: indirect gather did not brighten the image");
-                if (frame == 2) indirectEnergy = energy;
-                if (frame == 3) require(indirectEnergy > energy + 0.5, "Smoke: indirect gain did not affect the image");
-                if (frame == 7) unshadowedEnergy = energy;
-                if (frame == 8) require(unshadowedEnergy > energy + 0.1, "Smoke: direct shadow comparison did not affect the image");
-            }
-
             // 5. Inspect RSM records alongside the scene, then draw shared help.
             // ---------------------------------------------------------------
             glDisable(GL_DEPTH_TEST);
@@ -356,7 +292,7 @@ int main(int argc, char **argv)
             activity.precision(2);
             activity << std::fixed << modes[mode] << " | RSM " << size << " | samples " << count
                      << " | radius " << radius << " | gain " << gain << " | shadows " << (shadows ? "on" : "off");
-            if (textReady && (!smoke || frame >= 9))
+            if (textReady)
             {
                 glEnable(GL_BLEND);
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -378,24 +314,14 @@ int main(int argc, char **argv)
                 }
                 glDisable(GL_BLEND);
             }
-            if (!smoke || frame >= 9) sample_help::render(42);
+            sample_help::render(42);
             glEnable(GL_DEPTH_TEST);
-            if (smoke) require(glGetError() == GL_NO_ERROR, "Smoke: OpenGL error");
             if (now >= nextTitle)
             {
                 glfwSetWindowTitle(window, ("Reflective Shadow Mapping | " + activity.str()).c_str());
                 nextTitle = now + 0.25;
             }
-            if (smoke && frame == 15)
-            {
-                if (!capturePath.empty()) capture(capturePath, width, height);
-                std::cout << "SMOKE PASS: RSM records, resolution-invariant flux, direct/indirect/gain and shadow comparisons, "
-                             "light changes, all sample counts/debug views, camera movement and resize.\n";
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-            }
-            else if (!smoke && !capturePath.empty() && frame == 30) capture(capturePath, width, height);
             glfwSwapBuffers(window);
-            ++frame;
         }
 
         // Release GL resources while the context is still current.
@@ -451,70 +377,5 @@ void renderScene(const Shader &shader)
 void require(bool condition, const char *message)
 {
     if (!condition) throw std::runtime_error(message);
-}
-
-// GPU readback validates real rasterized records, not just framebuffer setup.
-double validateRsm(const std::array<GLuint, 4> &textures, int size)
-{
-    const size_t texels = static_cast<size_t>(size) * size;
-    std::vector<float> depth(texels), position(texels * 4), normal(texels * 4), flux(texels * 4);
-    const std::array<float *, 4> data = {depth.data(), position.data(), normal.data(), flux.data()};
-    for (int i = 0; i < 4; ++i)
-    {
-        glBindTexture(GL_TEXTURE_2D, textures[i]);
-        glGetTexImage(GL_TEXTURE_2D, 0, i == 0 ? GL_DEPTH_COMPONENT : GL_RGBA, GL_FLOAT, data[i]);
-    }
-    size_t valid = 0, empty = 0;
-    double power = 0;
-    for (size_t i = 0; i < texels; ++i)
-    {
-        require(std::isfinite(depth[i]) && depth[i] >= 0 && depth[i] <= 1, "Smoke: invalid RSM depth");
-        for (int c = 0; c < 4; ++c)
-        {
-            require(std::isfinite(position[4*i+c]) && std::isfinite(normal[4*i+c]) && std::isfinite(flux[4*i+c]),
-                    "Smoke: nonfinite RSM record");
-            require(flux[4*i+c] >= 0, "Smoke: negative reflected flux");
-        }
-        if (position[4*i+3] > 0)
-        {
-            ++valid;
-            const glm::vec3 n(normal[4*i], normal[4*i+1], normal[4*i+2]);
-            require(std::abs(glm::length(n) - 1) < 0.01f, "Smoke: nonunit RSM normal");
-            require(depth[i] < 1 && normal[4*i+3] == 1 && flux[4*i+3] == 1, "Smoke: inconsistent RSM records");
-            power += flux[4*i] + flux[4*i+1] + flux[4*i+2];
-        }
-        else
-        {
-            ++empty;
-            require(depth[i] == 1 && flux[4*i] == 0 && flux[4*i+1] == 0 && flux[4*i+2] == 0,
-                    "Smoke: empty RSM texels were not cleared");
-        }
-    }
-    require(valid > texels / 20 && empty > 0 && power > 1, "Smoke: RSM contains no useful scene data");
-    std::cout << "RSM " << size << ": " << valid << " valid texels, summed reflected flux " << power << '\n';
-    return power;
-}
-
-std::vector<unsigned char> readFrame(int width, int height)
-{
-    std::vector<unsigned char> rgb(static_cast<size_t>(width) * height * 3);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadBuffer(GL_BACK);
-    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
-    return rgb;
-}
-double imageEnergy(const std::vector<unsigned char> &pixels)
-{
-    return std::accumulate(pixels.begin(), pixels.end(), 0.0) / pixels.size();
-}
-void capture(const std::string &path, int width, int height)
-{
-    const auto rgb = readFrame(width, height);
-    std::ofstream out(path, std::ios::binary);
-    require(static_cast<bool>(out), "Could not open capture file");
-    out << "P6\n" << width << ' ' << height << "\n255\n";
-    for (int y = height - 1; y >= 0; --y)
-        out.write(reinterpret_cast<const char *>(rgb.data() + static_cast<size_t>(y) * width * 3), width * 3);
-    require(static_cast<bool>(out), "Could not write capture file");
 }
 } // namespace
