@@ -6,6 +6,13 @@ sample registration, and shared `Camera`, `Shader`, `FileSystem`, window, input,
 text, and help modules. The scene uses procedural boxes and rails on a floor,
 so it needs no new model or texture assets.
 
+Like the other shadow examples, `main.cpp` shows initialization, framebuffer
+setup, the render loop, and cleanup directly in `main()`. Numbered steps expose
+feedback, page requests, allocation/eviction, depth rendering, table publication,
+and final lighting in execution order. Only input, repeated scene drawing,
+small indexing, and diagnostic helpers are defined below `main()`; page and
+scene records are plain structs.
+
 ## Build and run
 
 Configure the repository using either workflow in the [root README](../../../README.md),
@@ -88,10 +95,10 @@ sparse textures, compute shaders, and vendor extensions are unnecessary.
    boundary never reads an unrelated physical neighbor. Bias grows with mip and
    surface slope. Outside the fixed light volume, direct lighting is unshadowed.
 
-The cache header contains the CPU allocator and cropped-page rendering. The
-feedback and scene fragment shaders show mip selection and virtual address
+The CPU allocator and cropped-page rendering appear directly in `main()`.
+The feedback and scene fragment shaders show mip selection and virtual address
 translation explicitly. Constants such as page size, mip count, and grid size
-are intentionally fixed and must be kept consistent in the header and shaders.
+are intentionally fixed and must be kept consistent in `main.cpp` and the shaders.
 
 ## Memory and scope
 
