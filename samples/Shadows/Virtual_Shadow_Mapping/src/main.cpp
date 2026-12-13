@@ -54,9 +54,8 @@ struct Page
 struct Object { glm::mat4 model; glm::vec3 color; };
 
 Camera camera({12, 9, 16}, {0, 1, 0}, -125, -22);
-float deltaTime = 0.0f;
 double lastMouseX = 0, lastMouseY = 0;
-bool dragging = false;
+int activeMouseButton = -1;
 // Settings changed by processInput(), shared with the render loop.
 bool streaming = true, residency = false, panels = true, alternateLight = false;
 bool invalidateCache = false;
@@ -67,8 +66,8 @@ std::vector<Object> sceneObjects;
 
 // Small input, scene drawing, indexing, and error helpers live below main.
 void processInput(GLFWwindow *window);
-void mouseCallback(GLFWwindow *window, double x, double y);
-void scrollCallback(GLFWwindow *, double, double y);
+void mouse_callback(GLFWwindow *window, double x, double y);
+void scroll_callback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 scale, glm::vec3 color);
 void renderScene(const Shader &shader);
 int rowOffset(int mip);
@@ -98,10 +97,11 @@ int main()
         glfwSetFramebufferSizeCallback(window, sample_window::framebuffer_size_callback);
         icon(window);
         std::cout << "OpenGL: " << glGetString(GL_VERSION) << " | " << glGetString(GL_RENDERER) << '\n';
-        glfwSetCursorPosCallback(window, mouseCallback);
-        glfwSetScrollCallback(window, scrollCallback);
-        sample_help::initialize(window, {{"Esc", "Exit sample"}, {"WASD / Q E", "Move / down and up"},
-            {"Hold RMB", "Look around"}, {"Mouse wheel", "Zoom"}, {"R", "Reset camera"},
+        glfwSetCursorPosCallback(window, mouse_callback);
+        glfwSetScrollCallback(window, scroll_callback);
+        sample_help::initialize(window, {{"Esc", "Exit sample"}, {"Alt + LMB", "Rotate camera"},
+            {"Alt + MMB", "Pan camera"}, {"Alt + RMB", "Dolly camera"},
+            {"Mouse wheel", "Zoom camera"}, {"R", "Reset camera"},
             {"T", "Adaptive / finest virtual / coarse only"}, {"V", "Color mip levels and fallback"},
             {"F", "Show / hide page table and cache"}, {"N", "Select page-table mip"},
             {"Space", "Pause / resume page streaming"}, {"C", "Invalidate shadow cache"},
@@ -239,7 +239,7 @@ int main()
         const bool textReady = text.Load(FileSystem::getPath("content/fonts/GO-Regular.ttf"), 18);
 
         const char *modes[] = {"ADAPTIVE", "FINEST VIRTUAL", "COARSE ONLY"};
-        double previous = glfwGetTime(), nextTitle = 0;
+        double nextTitle = 0;
         int rendered = 0, pending = 0, requested = 0, evictions = 0;
         unsigned long long cacheFrame = 0;
         glEnable(GL_DEPTH_TEST);
@@ -252,8 +252,6 @@ int main()
         while (!glfwWindowShouldClose(window))
         {
             const double now = glfwGetTime();
-            deltaTime = static_cast<float>(std::min(0.1, now-previous));
-            previous = now;
             processInput(window);
             int width, height;
             glfwGetFramebufferSize(window, &width, &height);
@@ -554,18 +552,15 @@ int main()
 namespace
 {
 // Process keyboard input once per frame, like the other shadow examples.
-// Held keys move the camera; pressed[] toggles settings only on a key-down edge.
+// pressed[] toggles settings only on a key-down edge; camera gestures use callbacks.
 void processInput(GLFWwindow *window)
 {
     sample_input::poll(window); // Poll events, update key states, and handle Esc.
-    const float speed = deltaTime * 10;
-    if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, speed);
-    if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, speed);
-    if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, speed);
-    if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, speed);
-    if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= speed;
-    if (sample_input::down[GLFW_KEY_E]) camera.Position.y += speed;
-    if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({12,9,16}, {0,1,0}, -125,-22);
+    if (sample_input::pressed[GLFW_KEY_R])
+    {
+        camera = Camera({12,9,16}, {0,1,0}, -125,-22);
+        activeMouseButton = -1;
+    }
     if (sample_input::pressed[GLFW_KEY_T]) mode = (mode+1)%3;
     if (sample_input::pressed[GLFW_KEY_V]) residency = !residency;
     if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
@@ -578,16 +573,45 @@ void processInput(GLFWwindow *window)
     if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) lodBias = std::min(3.0f, lodBias+0.5f);
 }
 
-void mouseCallback(GLFWwindow *window, double x, double y)
+// Match the other shadow samples: Alt + LMB rotates, MMB pans, RMB dollies.
+void mouse_callback(GLFWwindow *window, double x, double y)
 {
-    const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-    if (down && dragging)
-        camera.ProcessMouseMovement(static_cast<float>(x-lastMouseX), static_cast<float>(lastMouseY-y));
-    dragging = down;
+    int button = -1;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS)
+    {
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
+            button = GLFW_MOUSE_BUTTON_LEFT;
+        else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS)
+            button = GLFW_MOUSE_BUTTON_MIDDLE;
+        else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
+            button = GLFW_MOUSE_BUTTON_RIGHT;
+    }
+    // Seed the cursor position at the start of a gesture or when switching
+    // buttons, so a new drag never reuses a delta from the previous gesture.
+    if (button != activeMouseButton)
+    {
+        activeMouseButton = button;
+        lastMouseX = x;
+        lastMouseY = y;
+        return;
+    }
+    if (button < 0) return;
+
+    const float xoffset = static_cast<float>(x - lastMouseX);
+    const float yoffset = static_cast<float>(lastMouseY - y); // Cursor Y points down.
     lastMouseX = x;
     lastMouseY = y;
+    if (button == GLFW_MOUSE_BUTTON_LEFT)
+        camera.rotate(xoffset, yoffset);
+    else if (button == GLFW_MOUSE_BUTTON_MIDDLE)
+    {
+        camera.translate(LEFT, xoffset * 0.05f);
+        camera.translate(DOWN, yoffset * 0.05f);
+    }
+    else if (button == GLFW_MOUSE_BUTTON_RIGHT)
+        camera.translate(FORWARD, xoffset * 0.05f);
 }
-void scrollCallback(GLFWwindow *, double, double y) { camera.ProcessMouseScroll(static_cast<float>(y)); }
+void scroll_callback(GLFWwindow *, double, double y) { camera.ProcessMouseScroll(static_cast<float>(y)); }
 
 // Reuse the same static scene for feedback, shadow pages, and final lighting.
 void addBox(glm::vec3 center, glm::vec3 scale, glm::vec3 color)

@@ -17,7 +17,7 @@ depth-page rendering, page-table publication, and final lighting.
 
 Controls:
 
-- **WASD / Q E**, **RMB**, **wheel**: move, look, zoom; **R** resets the camera.
+- **Alt + LMB / MMB / RMB**: rotate / pan / dolly; **wheel**: zoom; **R**: reset camera.
 - **T**: adaptive / finest virtual / coarse-only shadows.
 - **V**: mip colors (orange = fallback); **F / N**: debug panels / table mip.
 - **Space / C**: pause streaming / clear cache; **B**: page-render budget.
