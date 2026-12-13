@@ -37,7 +37,11 @@ GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Object> objects;
 double lastMouseX = 0, lastMouseY = 0;
 bool dragging = false;
+int mode = 0, sampleIndex = 1, resolutionIndex = 1, attachment = 3;
+bool shadows = true, panels = true, alternateLight = false;
+float radius = 0.35f, gain = 1.0f;
 
+void processInput(GLFWwindow *window, float dt);
 void mouseCallback(GLFWwindow *window, double x, double y);
 void scrollCallback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 size, glm::vec3 color, float yaw = 0);
@@ -144,10 +148,7 @@ int main()
         TextRenderer text;
         const bool textReady = text.Load(FileSystem::getPath("content/fonts/GO-Regular.ttf"), 18);
 
-        int mode = 0, sampleIndex = 1, resolutionIndex = 1, attachment = 3;
         int allocatedSize = 0, uploadedSamples = 0;
-        bool shadows = true, panels = true, alternateLight = false;
-        float radius = 0.35f, gain = 1.0f;
         const char *modes[] = {"DIRECT + RSM BOUNCE", "DIRECT ONLY", "INDIRECT ONLY"};
         const char *attachments[] = {"Depth (near = white)", "World position (remapped)", "World normal (remapped)", "Reflected flux / texel area"};
         double previous = glfwGetTime(), nextTitle = 0;
@@ -159,28 +160,10 @@ int main()
 
         while (!glfwWindowShouldClose(window))
         {
-            sample_input::poll(window);
             const double now = glfwGetTime();
             const float dt = static_cast<float>(std::min(0.1, now - previous));
             previous = now;
-            if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, dt * 5);
-            if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, dt * 5);
-            if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, dt * 5);
-            if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, dt * 5);
-            if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= dt * 5;
-            if (sample_input::down[GLFW_KEY_E]) camera.Position.y += dt * 5;
-            if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({-9,6,13}, {0,1,0}, -56,-18);
-            if (sample_input::pressed[GLFW_KEY_T]) mode = (mode + 1) % 3;
-            if (sample_input::pressed[GLFW_KEY_SPACE]) shadows = !shadows;
-            if (sample_input::pressed[GLFW_KEY_N]) sampleIndex = (sampleIndex + 1) % 3;
-            if (sample_input::pressed[GLFW_KEY_M]) resolutionIndex = (resolutionIndex + 1) % 3;
-            if (sample_input::pressed[GLFW_KEY_L]) alternateLight = !alternateLight;
-            if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
-            if (sample_input::pressed[GLFW_KEY_V]) attachment = (attachment + 1) % 4;
-            if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) radius = std::max(0.05f, radius - 0.05f);
-            if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) radius = std::min(0.65f, radius + 0.05f);
-            if (sample_input::pressed[GLFW_KEY_MINUS]) gain = std::max(0.0f, gain - 0.25f);
-            if (sample_input::pressed[GLFW_KEY_EQUAL]) gain = std::min(6.0f, gain + 0.25f);
+            processInput(window, dt);
 
             int width = 0, height = 0;
             glfwGetFramebufferSize(window, &width, &height);
@@ -348,6 +331,29 @@ int main()
 
 namespace
 {
+void processInput(GLFWwindow *window, float dt)
+{
+    sample_input::poll(window);
+    if (sample_input::down[GLFW_KEY_W]) camera.translate(FORWARD, dt * 5);
+    if (sample_input::down[GLFW_KEY_S]) camera.translate(BACKWARD, dt * 5);
+    if (sample_input::down[GLFW_KEY_A]) camera.translate(LEFT, dt * 5);
+    if (sample_input::down[GLFW_KEY_D]) camera.translate(RIGHT, dt * 5);
+    if (sample_input::down[GLFW_KEY_Q]) camera.Position.y -= dt * 5;
+    if (sample_input::down[GLFW_KEY_E]) camera.Position.y += dt * 5;
+    if (sample_input::pressed[GLFW_KEY_R]) camera = Camera({-9,6,13}, {0,1,0}, -56,-18);
+    if (sample_input::pressed[GLFW_KEY_T]) mode = (mode + 1) % 3;
+    if (sample_input::pressed[GLFW_KEY_SPACE]) shadows = !shadows;
+    if (sample_input::pressed[GLFW_KEY_N]) sampleIndex = (sampleIndex + 1) % 3;
+    if (sample_input::pressed[GLFW_KEY_M]) resolutionIndex = (resolutionIndex + 1) % 3;
+    if (sample_input::pressed[GLFW_KEY_L]) alternateLight = !alternateLight;
+    if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
+    if (sample_input::pressed[GLFW_KEY_V]) attachment = (attachment + 1) % 4;
+    if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) radius = std::max(0.05f, radius - 0.05f);
+    if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) radius = std::min(0.65f, radius + 0.05f);
+    if (sample_input::pressed[GLFW_KEY_MINUS]) gain = std::max(0.0f, gain - 0.25f);
+    if (sample_input::pressed[GLFW_KEY_EQUAL]) gain = std::min(6.0f, gain + 0.25f);
+}
+
 void mouseCallback(GLFWwindow *window, double x, double y)
 {
     const bool down = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
