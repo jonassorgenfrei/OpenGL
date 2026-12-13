@@ -54,14 +54,15 @@ float rand(vec2 xi){
 }
 
 /**
- * Caluclates a vector in the hemisphere around the Y-axis. The distribution of the 
+ * Calculates a vector in the hemisphere around the positive Z-axis. The distribution of the
  * vectors is based on cos(theta)
  *
- * @param xi                   Random vector in the range [0, 1)
+ * @param u                    First Hammersley coordinate in the range [0, 1)
+ * @param v                    Second Hammersley coordinate in the range [0, 1)
  *
- * @return vector in the Hemisphere around the Y-axis
+ * @return vector in the hemisphere around the positive Z-axis
  */
-vec3 sampleHemisphereCos(float u, float v) { // The positive y-axis points upward.
+vec3 sampleHemisphereCos(float u, float v) { // The positive z-axis points along the surface normal.
         float phi = v * 2.0 * PI;
         float cosTheta = sqrt(1.0 - u);
         float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
@@ -111,6 +112,7 @@ void main()
 	// to view-space, add them to the current fragment position and compare the fragment
 	// position's depth with the sample depth stored in the view space-position buffer.
 	float occlusion = 0.0;
+	uint validSamples = uint(0);
 	for(uint i = uint(0); i < kernelSize; i++)
 	{
 		
@@ -149,6 +151,7 @@ void main()
 		offset.xyz = offset.xyz * 0.5 + 0.5;	// transform to range 0.0 - 1.0
 		if (any(lessThan(offset.xy, vec2(0.0))) || any(greaterThan(offset.xy, vec2(1.0))))
 			continue;
+		validSamples++;
 
 		// get sample depth
 		// we now can use them to sample the position texture
@@ -174,6 +177,8 @@ void main()
 		// solves acne effects (occure on complex scenes)
 
 	}
-	occlusion = 1.0 - (occlusion / kernelSize);
+	// Off-screen samples contain no visibility information, so exclude them
+	// from the divisor as well as the sum to avoid bright screen borders.
+	occlusion = validSamples > uint(0) ? 1.0 - (occlusion / float(validSamples)) : 1.0;
 	FragColor = occlusion;
 }

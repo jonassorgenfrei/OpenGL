@@ -39,6 +39,41 @@ Their geometry storage is 16 versus 4 bytes per pixel (before driver padding).
 The AO and optional blur targets are separate R16F textures shared by all modes.
 LearnOpenGL intentionally retains its different hemisphere sampling and lighting.
 
+## Comparison with LearnOpenGL
+
+The standard path follows the [LearnOpenGL SSAO chapter](https://learnopengl.com/Advanced-Lighting/SSAO)
+and its [example implementation](https://github.com/JoeyDeVries/LearnOpenGL/tree/a545a703f95893258d16dbe32f5ccbb6400fd213/src/5.advanced_lighting/9.ssao).
+The comparison uses identical input textures and uploaded kernels, rather than
+expecting the different scenes and random sequences to produce identical images.
+
+| Stage | Reference behavior retained here |
+| --- | --- |
+| Geometry | View-space position, normalized inverse-transpose view/model normals, inverted room normals, constant albedo 0.95 |
+| Kernel | 64 normalized positive-Z hemisphere directions, random radial length, then `0.1 + 0.9 * (i/64)^2` weighting |
+| Rotation | Repeating 4x4 XY noise, nearest filtering, Gram-Schmidt tangent and a normal-oriented TBN basis |
+| AO | Radius 0.5 scales offsets, bias 0.025, `sampleDepth >= samplePos.z + bias`, smooth depth-range weighting, visibility `1 - occlusion/N` |
+| Blur | 16 taps at integer offsets -2 through 1 in each direction |
+| Lighting | AO modulates `0.3 * albedo` ambient only; Blinn-Phong exponent 8 and attenuation coefficients 0.09 and 0.032 |
+
+The noise tiling scale is calculated from texture sizes instead of the example's
+hardcoded 800x600 screen size. Position storage is RGB32F rather than RGBA16F,
+normal storage is RGB16F, and AO storage is explicitly R16F. These preserve the
+required data while changing storage precision. The shared AO textures use linear
+filtering for OGLDev's blur; LearnOpenGL's integer-offset taps still sample texel
+centers. This sample clamps blur textures at the screen boundary. Blur is
+optional through B here; the reference applies it every frame.
+
+Background and zero radius return full visibility. Projected samples outside the
+screen or behind the camera are excluded from both the AO sum and its divisor;
+in the valid interior the divisor remains 64. These are explicit boundary guards
+beyond the reference shader, which relies on texture clamping.
+
+**N** enables a local extension, not part of LearnOpenGL's example: cosine-weighted
+Hammersley directions on a unit hemisphere around positive Z. They use the same
+TBN, radius, bias, and range check, but do not use the standard kernel's random
+radial lengths and near-origin weighting. The standard reference comparison runs
+with this extension disabled.
+
 ## Comparison with OGLDev
 
 The reference is [tutorial 45](https://ogldev.org/www/tutorial45/tutorial45.html),
@@ -145,7 +180,18 @@ output, and lighting. Logs and captured images are retained with the harnesses.
 
 The reference check passed 300 comparisons with zero mean error in the tested
 regions, including the controlled screen-edge case. The previous shader reached
-a mean error of 0.75 in these tests. The scene check passed 126 frames and 39 AO
+a mean error of 0.75 in these tests. The scene check passed 135 frames and 42 AO
 captures with no failures or OpenGL errors; the largest mean difference between
 the two local OGLDev modes was 0.000152941. On the room/nanosuit scene, the adapted
 and upstream depth shaders also matched exactly in the tested interior region.
+
+The LearnOpenGL comparison is retained in `build/learnopengl-reference/`. It uses
+the unmodified upstream shaders and their 800x600 noise-tiling dimensions. All 33
+comparisons passed with zero mean error: AO on three depth configurations at
+three fields of view, blur, point-light composition, and all three geometry
+attachments under nonuniform scaling with both normal orientations. It also
+checks that disabling AO changes only ambient lighting, zero radius and
+background return full visibility, and invalid screen-edge samples are excluded
+from the divisor. In the controlled edge case visibility was corrected from 0.5
+to 0, consistent with every valid sample being occluded.
+The latest scene run also exercised the local Hammersley option.
