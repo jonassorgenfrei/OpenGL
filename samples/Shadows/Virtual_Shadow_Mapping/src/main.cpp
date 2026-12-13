@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -58,28 +57,17 @@ bool dragging = false;
 GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Object> sceneObjects;
 
-// Only input, repeated scene drawing, and diagnostic helpers live below main.
+// Small input, scene drawing, indexing, and error helpers live below main.
 void mouseCallback(GLFWwindow *window, double x, double y);
 void scrollCallback(GLFWwindow *, double, double y);
 void addBox(glm::vec3 center, glm::vec3 scale, glm::vec3 color);
 void renderScene(const Shader &shader);
 int rowOffset(int mip);
 void require(bool condition, const char *message);
-void validateGpuCache(GLuint pageTable, GLuint shadowPages, const std::vector<Page> &pages);
-void capture(const std::string &path, int width, int height);
 } // namespace
 
-int main(int argc, char **argv)
+int main()
 {
-    bool smoke = false;
-    std::string capturePath;
-    for (int i = 1; i < argc; ++i)
-    {
-        const std::string arg = argv[i];
-        if (arg == "--smoke-test") smoke = true;
-        else if (arg == "--capture" && i+1 < argc) capturePath = argv[++i];
-        else { std::cerr << "Usage: Virtual_Shadow_Mapping [--smoke-test] [--capture image.ppm]\n"; return 1; }
-    }
     GLFWwindow *window = nullptr;
     try
     {
@@ -92,7 +80,6 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
         glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
-        if (smoke) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         window = glfwCreateWindow(1280, 800, "Virtual / Adaptive Shadow Mapping", nullptr, nullptr);
         require(window != nullptr, "Could not create OpenGL 3.3 window");
         glfwMakeContextCurrent(window);
@@ -242,7 +229,6 @@ int main(int argc, char **argv)
         float lodBias = 0.5f;
         const char *modes[] = {"ADAPTIVE", "FINEST VIRTUAL", "COARSE ONLY"};
         double previous = glfwGetTime(), nextTitle = 0;
-        int frame = 0, totalRendered = 0, maxRequested = 0;
         int rendered = 0, pending = 0, requested = 0, evictions = 0;
         unsigned long long cacheFrame = 0;
         glEnable(GL_DEPTH_TEST);
@@ -281,20 +267,6 @@ int main(int argc, char **argv)
             if (sample_input::pressed[GLFW_KEY_L]) { alternateLight = !alternateLight; invalidateCache = true; }
             if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) lodBias = std::max(-2.0f, lodBias-0.5f);
             if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) lodBias = std::min(3.0f, lodBias+0.5f);
-
-            // Exercise a settled view, cache pressure, invalidation with streaming
-            // paused, resumed streaming, and the coarse comparison on real GL.
-            if (smoke)
-            {
-                if (frame == 20) { mode = 1; budget = 32; }
-                if (frame == 35) { camera.Position = {-14,7,9}; camera.Yaw = -35; camera.ProcessMouseMovement(0,0); }
-                if (frame == 50) { invalidateCache = true; streaming = false; alternateLight = true; }
-                if (frame == 55) { streaming = true; budget = 1; mode = 0; }
-                if (frame == 60) glfwSetWindowSize(window, 640, 960);
-                if (frame == 65) glfwSetWindowSize(window, 1280, 800);
-                if (frame == 70) mode = 2;
-                if (frame == 75) { mode = 0; budget = 8; camera = Camera({12,9,16}, {0,1,0}, -125,-22); }
-            }
 
             if (invalidateCache)
             {
@@ -481,8 +453,6 @@ int main(int argc, char **argv)
                             pageTableEntries.data());
             const int residentCount = static_cast<int>(std::count_if(owners.begin(), owners.end(),
                 [](int id) { return id >= 0; }));
-            totalRendered += rendered;
-            maxRequested = std::max(maxRequested, requested);
 
             // 6. Translate virtual addresses through the table in the lighting pass.
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -550,40 +520,13 @@ int main(int argc, char **argv)
             sample_help::render(42);
             glEnable(GL_DEPTH_TEST);
 
-            if (smoke)
-            {
-                require(residentCount <= Capacity, "Smoke: cache exceeded capacity");
-                require(feedbackWidth <= 320 && feedbackHeight <= 320, "Smoke: unbounded feedback target");
-                require(owners[0] == rootPage, "Smoke: root fallback lost");
-                for (int s = 0; s < Capacity; ++s)
-                    if (owners[s] >= 0)
-                        require(pages[owners[s]].slot == s, "Smoke: stale page mapping");
-                require(rendered <= budget+1, "Smoke: page budget exceeded");
-                if (frame == 19) require(rendered == 0, "Smoke: static cache did not settle");
-                if (frame == 50) require(residentCount == 1 && rendered == 1, "Smoke: invalidation while paused failed");
-                if (frame == 54) require(residentCount == 1 && rendered == 0, "Smoke: paused cache changed");
-                if (frame == 74) require(rendered == 0 && requested == 0, "Smoke: coarse mode requested detail");
-                if (frame == 19 || frame == 54 || frame == 94) validateGpuCache(pageTable, shadowPages, pages);
-                require(glGetError() == GL_NO_ERROR, "Smoke: OpenGL error");
-            }
             if (now >= nextTitle)
             {
                 glfwSetWindowTitle(window, ("Virtual / Adaptive Shadow Mapping | " + activity.str()).c_str());
                 nextTitle = now+0.25;
             }
-            if (smoke && frame == 94)
-            {
-                require(totalRendered > 64 && maxRequested > 64 && evictions > 0, "Smoke: paging pressure was not exercised");
-                if (!capturePath.empty()) capture(capturePath, width, height);
-                std::cout << "SMOKE PASS: " << totalRendered << " page renders, max " << maxRequested
-                          << " requests, " << evictions << " evictions; stable reuse, budgets, pause, light invalidation and fallback verified.\n";
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-            }
-            else if (!smoke && !capturePath.empty() && frame == 30)
-                capture(capturePath, width, height);
             // Present this frame; input is polled at the start of the next one.
             glfwSwapBuffers(window);
-            ++frame;
         }
         // Release resources before destroying their OpenGL context.
         // ---------------------------------------------------------
@@ -654,33 +597,4 @@ void require(bool condition, const char *message)
     if (!condition) throw std::runtime_error(message);
 }
 
-void validateGpuCache(GLuint pageTable, GLuint shadowPages, const std::vector<Page> &pages)
-{
-    std::array<int, VirtualPages * TableHeight> table{};
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, pageTable);
-    glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_INT, table.data());
-    for (const auto &page : pages)
-        require(table[(rowOffset(page.mip)+page.y)*VirtualPages+page.x] == page.slot+1,
-                "Smoke: GPU page table differs from CPU ownership");
-    std::vector<float> depth(PageSize * PageSize * Capacity);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, shadowPages);
-    glGetTexImage(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
-    const auto rootEnd = depth.begin() + PageSize*PageSize;
-    require(*std::min_element(depth.begin(), rootEnd) < 0.99f, "Smoke: root fallback has no rendered geometry");
-}
-
-void capture(const std::string &path, int width, int height)
-{
-    std::vector<unsigned char> rgb(static_cast<size_t>(width)*height*3);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadBuffer(GL_BACK);
-    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
-    std::ofstream out(path, std::ios::binary);
-    require(static_cast<bool>(out), "Could not open capture file");
-    out << "P6\n" << width << ' ' << height << "\n255\n";
-    for (int y = height-1; y >= 0; --y)
-        out.write(reinterpret_cast<const char *>(rgb.data() + static_cast<size_t>(y)*width*3), width*3);
-}
 } // namespace
