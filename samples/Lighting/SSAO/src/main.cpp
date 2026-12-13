@@ -130,40 +130,6 @@ std::vector<std::string> statusLines(GLFWwindow* window)
     };
 }
 
-void toggleFullscreen(GLFWwindow* window)
-{
-    if (glfwGetWindowMonitor(window))
-        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, GLFW_DONT_CARE);
-    else
-    {
-        glfwGetWindowPos(window, &windowedX, &windowedY);
-        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
-        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-        int monitorCount = 0, bestOverlap = 0;
-        GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
-        // Prefer the monitor containing most of the window, including on multi-monitor desktops.
-        for (int i = 0; i < monitorCount; ++i)
-        {
-            int x, y, width, height;
-            glfwGetMonitorWorkarea(monitors[i], &x, &y, &width, &height);
-            const int overlapWidth = std::max(0, std::min(windowedX + windowedWidth, x + width) - std::max(windowedX, x));
-            const int overlapHeight = std::max(0, std::min(windowedY + windowedHeight, y + height) - std::max(windowedY, y));
-            const int overlap = overlapWidth * overlapHeight;
-            if (overlap > bestOverlap)
-            {
-                monitor = monitors[i];
-                bestOverlap = overlap;
-            }
-        }
-        const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
-        if (mode)
-            glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
-        else
-            std::cout << "Failed to enter fullscreen: no monitor video mode available" << std::endl;
-    }
-    firstMouse = true;
-}
-
 int main()
 {
     // glfw: initialize and configure
@@ -744,7 +710,24 @@ void processInput(GLFWwindow *window)
 
     const bool fullscreenDown = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
     if (fullscreenDown && !fullscreenKeyPressed)
-        toggleFullscreen(window);
+    {
+        if (glfwGetWindowMonitor(window))
+            glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, GLFW_DONT_CARE);
+        else
+        {
+            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+            if (mode)
+            {
+                glfwGetWindowPos(window, &windowedX, &windowedY);
+                glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+                glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+            }
+            else
+                std::cout << "Failed to enter fullscreen: no monitor video mode available" << std::endl;
+        }
+        firstMouse = true;
+    }
     fullscreenKeyPressed = fullscreenDown;
 
     if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS)
