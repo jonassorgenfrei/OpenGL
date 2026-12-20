@@ -54,6 +54,9 @@ uniform struct  {
 
 // AO TEXTURE 
 uniform sampler2D gAOMap;
+// Optional common material isolates AO differences when switching implementations.
+uniform bool gUseConstantAlbedo;
+uniform vec3 gConstantAlbedo;
 
 
 uniform vec2 gScreenSize;
@@ -154,6 +157,8 @@ void main()
         FragColor = vec4(texture(gAOMap, CalcScreenTexCoord()).x);
     }
     else {
-        FragColor = texture(material.texture_diffuse1, TexCoord0.xy) * TotalLight;
+        vec4 albedo = gUseConstantAlbedo ? vec4(gConstantAlbedo, 1.0)
+                                       : texture(material.texture_diffuse1, TexCoord0.xy);
+        FragColor = albedo * TotalLight;
     }
 }

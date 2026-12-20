@@ -92,6 +92,7 @@ set(Shadows
     Reflective_Shadow_Mapping
     Shadow_Mapping
     Shadow_Volumes
+    Virtual_Shadow_Mapping
 )
 
 

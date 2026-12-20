@@ -15,19 +15,17 @@
 #include "modules/camera.h"
 #include "modules/model.h"
 #include "modules/filesystem.h"
-#include "modules/light.h"
-#include "modules/material.h"
 #include "modules/window.h"
 #include "modules/help_overlay.h"
 
 #include <iostream>
+#include <cmath>
 #include <random>
-#include <stdexcept>
-
-/* USING LEARNOPENGL CODE 1 OR OGLDEV 0*/
-#define LEARNOPENGL 1
-// NOTE: this is not implemented
-#define OGLDEPTHBUFFEROPT 0
+#include <algorithm>
+#include <vector>
+#include <iomanip>
+#include <sstream>
+#include "gBuffer.h"
 
 const static unsigned int KERNEL_SIZE = 64;
 
@@ -48,23 +46,36 @@ void renderCube();
 // settings
 const unsigned int SCR_WIDTH = 1280;
 const unsigned int SCR_HEIGHT = 720;
+// Render targets follow framebuffer pixels, which can differ from window size on high-DPI displays.
+int framebufferWidth = SCR_WIDTH, framebufferHeight = SCR_HEIGHT;
+int windowedX = 0, windowedY = 0;
+int windowedWidth = SCR_WIDTH, windowedHeight = SCR_HEIGHT;
+bool fullscreenKeyPressed = false;
 
-int shaderTypeOGLDev = 0;
+int lightingMode = 0;
 
+bool i_pressed = false;
+bool l_pressed = false;
 bool a_pressed = false;
 bool d_pressed = false;
 bool b_pressed = false;
 bool n_pressed = false;
+bool f_pressed = false;
 
 bool debug = false;
-bool blur = false;
+bool blur = true;
 bool hammersley = false;
+bool sharedLighting = false;
+bool oglSelfOcclusionFix = true;
 
-#if LEARNOPENGL == 1
-	float radius = 0.5f;
-#else 
-	float radius = 1.5f;
-#endif
+float radius = 0.5f;
+// OGLDev uses a fixed spatial kernel and a separate depth-range rejection threshold.
+float oglDepthRange = 1.5f;
+/* Use I to switch between LearnOpenGL and OGLDev implementations at runtime. */
+SSAOImplementation implementation = SSAOImplementation::LearnOpenGL;
+const char* implementationNames[] = {
+    "LearnOpenGL hemisphere", "OGLDev stored position", "OGLDev depth reconstruction"
+};
 
 // camera
 Camera camera(glm::vec3(0.0f, 8.0f, 8.0f));
@@ -89,509 +100,467 @@ float lerp(float a, float b, float f)
 	return a + f * (b - a);
 }
 
-int main()
+std::vector<std::string> statusLines(GLFWwindow* window)
 {
-	// glfw: initialize and configure
-	// ------------------------------
-	glfwInit();
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-	glfwWindowHint(GLFW_RESIZABLE, GL_FALSE);
-
-	#ifdef __APPLE__
-		glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // uncomment this statement to fix compilation on OS X
-	#endif
-
-	// glfw window creation
-	// --------------------
-	GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Advanced GL", NULL, NULL);
-	
-	/* creates and configures default framebuffer */
-	if (window == NULL)
-	{
-		std::cout << "Failed to create GLFW window" << std::endl;
-		sample_help::shutdown();
-		glfwTerminate();
-		return -1;
-	}
-
-	glfwMakeContextCurrent(window);
-
-	glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-	glfwSetCursorPosCallback(window, mouse_callback);
-	glfwSetScrollCallback(window, scroll_callback);
-
-	//tell GLFW to capture our mouse
-	glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-
-	// glad: load all OpenGL function pointers
-	// ---------------------------------------
-	if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
-	{
-		std::cout << "Failed to initialize GLAD" << std::endl;
-		return -1;
-	}
-
-	icon(window);
-	sample_help::initialize(window, {
-		{"Esc", "Exit sample"},
-		{"Alt + LMB", "Orbit camera"},
-		{"Alt + MMB", "Pan camera"},
-		{"Alt + RMB", "Dolly camera"},
-		{"Mouse wheel", "Zoom camera"},
-#if LEARNOPENGL == 0
-		{"A", "Cycle SSAO shader"},
-#endif
-		{"B", "Toggle blur"},
-		{"D", "Toggle debug view"},
-#if LEARNOPENGL == 1
-		{"N", "Toggle Hammersley sampling"},
-#endif
-		{"Q / E", "Adjust sample radius"}
-	});
-
-	// configure global OpenGL state
-	// -----------------------------
-	/* DEPTH BUFFER */
-	glEnable(GL_DEPTH_TEST);
-
-	// build and compile our shader program
-	// ------------------------------------
-#if LEARNOPENGL
-	Shader shaderGeometryPass(FileSystem::getSamplePath("shader/gBufferShader.vert").c_str(), FileSystem::getSamplePath("shader/gBufferShader.frag").c_str());
-	Shader shaderLightingPass(FileSystem::getSamplePath("shader/ssao.vert").c_str(), FileSystem::getSamplePath("shader/ssao_lighting.frag").c_str());
-	Shader shaderSSAO(FileSystem::getSamplePath("shader/ssao.vert").c_str(), FileSystem::getSamplePath("shader/ssao.frag").c_str());
-	Shader shaderSSAOBlur(FileSystem::getSamplePath("shader/ssao.vert").c_str(), FileSystem::getSamplePath("shader/ssao_blur.frag").c_str());
-#else
-	#if OGLDEPTHBUFFEROPT
-		throw std::runtime_error("Not Implemented");
-	#else 
-		Shader shaderGeometryPass(FileSystem::getSamplePath("shader/oglGPass.vert").c_str(), FileSystem::getSamplePath("shader/oglGPass.frag").c_str());
-		Shader shaderLightingPass(FileSystem::getSamplePath("shader/oglLighting.vert").c_str(), FileSystem::getSamplePath("shader/oglLighting.frag").c_str());
-		Shader shaderSSAO(FileSystem::getSamplePath("shader/oglssao.vert").c_str(), FileSystem::getSamplePath("shader/oglssao.frag").c_str());
-		Shader shaderSSAOBlur(FileSystem::getSamplePath("shader/oglBlur.vert").c_str(), FileSystem::getSamplePath("shader/oglBlur.frag").c_str());
-	#endif
-#endif // LEARNOPENGL
-
-	// load models
-	// -----------
-	nanosuit = Model(FileSystem::getPath("content/models/nanosuit/nanosuit.obj").c_str());
-
-	// textures
-	// --------
-	woodTexture = loadTexture(FileSystem::getPath("content/images/wood.png").c_str(), false);
-
-	// configure g-buffer framebuffer
-	// ------------------------------
-	GLuint gBuffer;
-	glGenFramebuffers(1, &gBuffer);
-	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
-	GLuint gPosition, gNormal, gAlbedo;
-	// position color buffer
-	glGenTextures(1, &gPosition);
-	glBindTexture(GL_TEXTURE_2D, gPosition);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL);
-	// floating point, positions aren't clamped to [0.0, 1.0]
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-	// ensure not accidentally oversample position/depth values in 
-	// screen-space outside the texture's default coordinate region
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gPosition, 0);
-	// normal color buffer
-	glGenTextures(1, &gNormal);
-	glBindTexture(GL_TEXTURE_2D, gNormal);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal, 0);
-	// color buffer
-	glGenTextures(1, &gAlbedo);
-	glBindTexture(GL_TEXTURE_2D, gAlbedo);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedo, 0);
-	// tell OpenGL which color attachments we'll use (of this framebuffer) for rendering
-	GLuint attachments[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2};
-	glDrawBuffers(3, attachments);
-	// create and attach depth buffer (renderbuffer)
-	GLuint rboDepth;
-	glGenRenderbuffers(1, &rboDepth);
-	glBindRenderbuffer(GL_RENDERBUFFER, rboDepth);
-	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT, SCR_WIDTH, SCR_HEIGHT);
-	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboDepth);
-	// finally check if framebuffer is complete
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-		std::cout << "Framebuffer not complete!" << std::endl;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-	
-	// create frambuffer to hold SSAO processing stage
-	// -----------------------------------------------
-	GLuint ssaoFBO, ssaoBlurFBO;
-	glGenFramebuffers(1, &ssaoFBO);
-	glGenFramebuffers(1, &ssaoBlurFBO);
-	glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
-	GLuint ssaoColorBuffer, ssaoColorBufferBlur;
-	// SSAO color buffer
-	glGenTextures(1, &ssaoColorBuffer);
-	glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
-	// Ambient occlusion result --> single grayscale value
-	// we only need a single GL_RED Component
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoColorBuffer, 0);
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-		std::cout << "SSAP Framebuffer not complete!" << std::endl;
-	// and blur stage
-	glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
-	glGenTextures(1, &ssaoColorBufferBlur);
-	glBindTexture(GL_TEXTURE_2D, ssaoColorBufferBlur);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, SCR_WIDTH, SCR_HEIGHT, 0, GL_RGB, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ssaoColorBufferBlur, 0);
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-		std::cout << "SSAO Blur Framebuffer not complete!" << std::endl;
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	// generate sample kernel
-	// ----------------------
-#if LEARNOPENGL
-	std::uniform_real_distribution<GLfloat> randomFloats(0.0f, 1.0f);
-	// random floats between 0.0 - 1.0
-	std::default_random_engine generator;
-	std::vector<glm::vec3> ssaoKernel;
-	for (unsigned int i = 0; i < 64; ++i) {	// 64 sample values
-		glm::vec3 sample(
-			randomFloats(generator) * 2.0f - 1.0f,
-			randomFloats(generator) * 2.0f - 1.0f,
-			randomFloats(generator) // varying z direction of the samples between 0.0 and 1.0 
-			// if we'd vary the z direction between -1.0 and 1.0 as well, we'd
-			// have a sphere sample kernel
-		);
-		// varying the the x and y direction in tangent space between -1.0 and 1.0
-		sample = glm::normalize(sample);
-		sample *= randomFloats(generator);
-		float scale = float(i) / 64.0f;
-
-		// scale samples s.t. they're more aligned to center of kernel / close to the origin
-		scale = lerp(0.1f, 1.0f, scale * scale);
-		sample *= scale;
-		ssaoKernel.push_back(sample);
-	}
-#else 
-	// ogldev
-	glm::vec3 kernel[KERNEL_SIZE];
-	for (unsigned int i = 0; i < KERNEL_SIZE; i++) {
-		float scale = (float)i / (float)(KERNEL_SIZE);
-		glm::vec3 v;
-		v.x = 2.0f * (float)rand() / RAND_MAX - 1.0f;
-		v.y = 2.0f * (float)rand() / RAND_MAX - 1.0f;
-		v.z = 2.0f * (float)rand() / RAND_MAX - 1.0f;
-		// Use an acceleration function so more points are
-		// located closer to the origin
-		v *= (0.1f + 0.9f * scale * scale);
-
-		kernel[i] = v;
-	}
-#endif
-
-	// generate noise texture
-	// to reduce number of samples required
-	// ----------------------------
-#if LEARNOPENGL
-	std::vector<glm::vec3> ssaoNoise; // introducing some randomness onto the sample kernels
-	for (unsigned int i = 0; i < 16; i++) {	
-		// 4x4 array random rotation vectors oriented around the 
-		// tangent-space surface normal
-		glm::vec3 noise(
-			randomFloats(generator) * 2.0f - 1.0f,
-			randomFloats(generator) * 2.0f - 1.0f,
-			0.0f // leave z component at 0.0 so we rotate around the z axis (in tangent space)
-		);
-		ssaoNoise.push_back(noise);
-	}
-
-	// reduce number of samples necessary to get good results
-	// create small texture of random rotation vectors that we tile over the screen
-
-	// create 4x4 texture that holds the random rotation vectors
-	// set wrapping method to GL_REPEAT (properly tiles over the screen)
-	GLuint noiseTexture;
-	glGenTextures(1, &noiseTexture);
-	glBindTexture(GL_TEXTURE_2D, noiseTexture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, 4, 4, 0, GL_RGB, GL_FLOAT, &ssaoNoise[0]);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT); // repeat texNoise all over the screen
-#endif
-
-	// lighting info
-	// -------------
-#if LEARNOPENGL == 0
-	glm::vec3 lightDir = glm::vec3(0.0f, -1.0f, 0.0f);
-	glm::vec3 lightColor = glm::vec3(1.0f, 1.0f, 1.0f);
-#else
-	glm::vec3 lightDir = glm::vec3(2.0f, 4.0f, -2.0f);
-	glm::vec3 lightColor = glm::vec3(0.2f, 0.2f, 0.7f);
-#endif
-
-	glm::vec3 lightPos = glm::vec3(2.0f, 4.0f, -2.0f);
-	
-	float lightAmbientIntensity = 0.5f;
-	float lightDiffuseIntensity = 0.6f;
-
-	// set initial camera rotation
-	camera.rotate(0, -45 * 10);
-
-	// Shader configuration
-	// --------------------
-#if LEARNOPENGL
-	shaderLightingPass.use();
-	shaderLightingPass.setInt("gPosition", 0);
-	shaderLightingPass.setInt("gNormal", 1);
-	shaderLightingPass.setInt("gAlbedo", 2);
-	shaderLightingPass.setInt("ssao", 3);
-	shaderSSAO.use();
-	shaderSSAO.setInt("gPosition", 0);
-	shaderSSAO.setInt("gNormal", 1);
-	shaderSSAO.setInt("texNoise", 2);
-	shaderSSAOBlur.use();
-	shaderSSAOBlur.setInt("ssaoInput", 0);
-
-#else 
-	shaderSSAO.use();
-	shaderSSAO.setInt("gPositionMap", 0);
-	shaderSSAOBlur.use();
-	shaderSSAOBlur.setInt("gColorMap", 0);
-	shaderLightingPass.use();
-	shaderLightingPass.setInt("gAOMap", 3);
-#endif
-
-	// render loop
-	// -----------
-	while (!glfwWindowShouldClose(window))
-	{
-		// Set frame time
-		GLfloat currentFrame = glfwGetTime();
-		deltaTime = currentFrame - lastFrame;
-		lastFrame = currentFrame;
-
-		// Check and call events
-		processInput(window);
-
-		// render
-		// ------
-		glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		// camera
-		// ------
-		float fov = glm::radians(camera.Zoom);
-		float zNear = 0.1f;
-		float zFar = 500.0f;
-		float width = (float)SCR_WIDTH;
-		float height = (float)SCR_HEIGHT;
-
-		glm::mat4 projection = glm::perspective(fov, width / height, zNear, zFar);
-		glm::mat4 view = camera.GetViewMatrix();
-
-#if LEARNOPENGL
-		// LEARNOPENGL SOURCE
-		// 1. geometry pass: render scene's geometry/color data into gbuffer
-		// -----------------------------------------------------------------
-		glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
-			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-			shaderGeometryPass.use();
-			shaderGeometryPass.setMat4("projection", projection);
-			shaderGeometryPass.setMat4("view", view);
-			drawScene(shaderGeometryPass);
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-		
-		// 2. generate SSAO texture
-	    // ------------------------
-		glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
-			glClear(GL_COLOR_BUFFER_BIT);
-			shaderSSAO.use();
-			// Send kernel + rotation 
-			for (unsigned int i = 0; i < 64; ++i)
-				shaderSSAO.setVec3("samples[" + std::to_string(i) + "]", ssaoKernel[i]);
-			shaderSSAO.setMat4("projection", projection);
-			shaderSSAO.setBool("use_hammersley", hammersley);
-			shaderSSAO.setFloat("radius", radius);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, gPosition);
-			glActiveTexture(GL_TEXTURE1);
-			glBindTexture(GL_TEXTURE_2D, gNormal);
-			glActiveTexture(GL_TEXTURE2);
-			glBindTexture(GL_TEXTURE_2D, noiseTexture);
-			renderQuad();
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-		// 3. blur SSAO texture to remove noise
-		// ------------------------------------
-		if (blur) {
-			glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
-			glClear(GL_COLOR_BUFFER_BIT);
-			shaderSSAOBlur.use();
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
-			renderQuad();
-			glBindFramebuffer(GL_FRAMEBUFFER, 0);
-		}
-
-		if (debug) {
-			// debug mode only show SSAO texutre
-			if (blur) {
-				glBindFramebuffer(GL_READ_FRAMEBUFFER, ssaoBlurFBO);
-			} 
-			else {
-				glBindFramebuffer(GL_READ_FRAMEBUFFER, ssaoFBO);
-			}
-			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-			glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT, 0, 0, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-		}
-		else {
-			// 4. lighting pass: traditional deferred Blinn-Phong lighting with added screen-space ambient occlusion
-			// -----------------------------------------------------------------------------------------------------
-			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-			shaderLightingPass.use();
-			// send light relevant uniforms
-			glm::vec3 lightPosView = glm::vec3(camera.GetViewMatrix() * glm::vec4(lightPos, 1.0));
-			shaderLightingPass.setVec3("light.Position", lightPosView);
-			shaderLightingPass.setVec3("light.Color", lightColor);
-			// Update attenuation parameters
-			const float constant = 1.0;
-			// note that we don't send this to the shader, we assume it is always 1.0 (in our case)
-			const float linear = 0.09;
-			const float quadratic = 0.032;
-			shaderLightingPass.setFloat("light.Linear", linear);
-			shaderLightingPass.setFloat("light.Quadratic", quadratic);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, gPosition);
-			glActiveTexture(GL_TEXTURE1);
-			glBindTexture(GL_TEXTURE_2D, gNormal);
-			glActiveTexture(GL_TEXTURE2);
-			glBindTexture(GL_TEXTURE_2D, gAlbedo);
-			glActiveTexture(GL_TEXTURE3); // add extra SSAO texture to lighting pass
-			if (blur) {
-				glBindTexture(GL_TEXTURE_2D, ssaoColorBufferBlur);
-			} else {
-				glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
-			}
-			renderQuad();
-		}
-#else 
-	#if OGLDEPTHBUFFEROPT
-		throw std::runtime_error("Not Implemented");
-	#else 
-		
-			// Geometry Pass
-			{
-				glBindFramebuffer(GL_FRAMEBUFFER, gBuffer);
-					glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-					shaderGeometryPass.use();
-					shaderGeometryPass.setMat4("projection", projection);
-					shaderGeometryPass.setMat4("view", view);
-					drawScene(shaderGeometryPass);
-				glBindFramebuffer(GL_FRAMEBUFFER, 0);
-			}
-			
-			// SSAO Pass
-			{
-				glBindFramebuffer(GL_FRAMEBUFFER, ssaoFBO);
-					glClear(GL_COLOR_BUFFER_BIT);
-					shaderSSAO.use();
-					for (unsigned int i = 0; i < KERNEL_SIZE; ++i)
-						shaderSSAO.setVec3("gKernel[" + std::to_string(i) + "]", kernel[i]);
-					shaderSSAO.setMat4("projection", projection);
-					shaderSSAO.setFloat("gSampleRad", radius);
-					shaderSSAO.setInt("gPositionMap", 0);
-					glActiveTexture(GL_TEXTURE0);
-					glBindTexture(GL_TEXTURE_2D, gPosition);
-
-					renderQuad(); // Render to a Full Screen Quad
-				glBindFramebuffer(GL_FRAMEBUFFER, 0);
-			}
-			
-			// Blur Pass
-			if (blur) {
-				glBindFramebuffer(GL_FRAMEBUFFER, ssaoBlurFBO);
-					glClear(GL_COLOR_BUFFER_BIT);
-					shaderSSAOBlur.use();
-					glActiveTexture(GL_TEXTURE0);
-					glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
-					renderQuad(); // Render to a Full Screen Quad
-				glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-			}
-			if (debug) {
-				if (blur) {
-					glBindFramebuffer(GL_READ_FRAMEBUFFER, ssaoBlurFBO);
-				}
-				else {
-					glBindFramebuffer(GL_READ_FRAMEBUFFER, ssaoFBO);
-				}
-				glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-				glBlitFramebuffer(0, 0, SCR_WIDTH, SCR_HEIGHT, 0, 0, SCR_WIDTH, SCR_HEIGHT, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-			}
-			else
-			{ 
-				//	Lighting Pass
-				glBindFramebuffer(GL_FRAMEBUFFER, 0);
-				glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-				shaderLightingPass.use();
-				shaderLightingPass.setMat4("projection", projection);
-				shaderLightingPass.setMat4("view", view);
-				
-				shaderLightingPass.setVec2("gScreenSize", glm::vec2(SCR_WIDTH, SCR_HEIGHT));
-				shaderLightingPass.setInt("gShaderType", shaderTypeOGLDev);
-				shaderLightingPass.setVec3("gEyeWorldPos", camera.Position);
-
-				/* LIGHTING*/
-				shaderLightingPass.setVec3("gDirectionalLight.Base.Color", lightColor);
-				shaderLightingPass.setVec3("gDirectionalLight.Direction", lightDir);
-				shaderLightingPass.setFloat("gDirectionalLight.Base.AmbientIntensity", lightAmbientIntensity);
-				shaderLightingPass.setFloat("gDirectionalLight.Base.DiffuseIntensity", lightDiffuseIntensity);
-
-				glActiveTexture(GL_TEXTURE3); // add extra SSAO texture to lighting pass
-				if (blur) {
-					glBindTexture(GL_TEXTURE_2D, ssaoColorBufferBlur);
-				}
-				else {
-					glBindTexture(GL_TEXTURE_2D, ssaoColorBuffer);
-				}
-
-				drawScene(shaderLightingPass);
-			}
-
-	#endif
-#endif
-		// glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
-		// -------------------------------------------------------------------------------
-		sample_help::render();
-		glfwSwapBuffers(window);
-		glfwPollEvents();
-	}
-
-	// optional: de-allocate all resources once they've outlived their purpose:
-	// ------------------------------------------------------------------------
-	
-	// glfw: terminate, clearing all previously allocated GLFW resources.
-	// ------------------------------------------------------------------
-	sample_help::shutdown();
-	glfwTerminate();
-	return 0;
+    const bool learn = implementation == SSAOImplementation::LearnOpenGL;
+    auto number = [](float value, int precision = 3) {
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(precision) << value;
+        return text.str();
+    };
+    const char* lightingModes[] = {"Lit + AO", "Lit without AO", "AO only"};
+    return {
+        std::string("I: ") + implementationNames[static_cast<int>(implementation)],
+        std::string("F2: ") + (glfwGetWindowMonitor(window) ? "Fullscreen" : "Windowed")
+            + " | framebuffer: " + std::to_string(framebufferWidth) + " x " + std::to_string(framebufferHeight),
+        std::string("Q/E: ") + (learn ? "radius " : "depth range ") + number(learn ? radius : oglDepthRange)
+            + (learn ? " | saved OGLDev depth range: " : " | saved LearnOpenGL radius: ") + number(learn ? oglDepthRange : radius),
+        std::string("B: blur ") + (blur ? "ON" : "OFF") + " | D: AO view " + (debug ? "ON" : "OFF")
+            + " | A: " + lightingModes[lightingMode],
+        std::string("N: Hammersley ") + (hammersley ? "ON" : "OFF") + (learn ? "" : " (LearnOpenGL only)")
+            + " | FOV: " + number(camera.Zoom, 1) + " deg | samples: " + std::to_string(KERNEL_SIZE),
+        std::string("F: OGLDev flat-surface fix ") + (oglSelfOcclusionFix ? "ON" : "OFF")
+            + (learn ? " (OGLDev only)" : ""),
+        learn ? "Kernel: normal-oriented hemisphere | bias: 0.025 | visibility power: 1"
+              : (oglSelfOcclusionFix ? "Kernel: reconstructed-normal hemisphere | bias: 0.025 + pixel tolerance | power: 1"
+                                     : "Kernel: reference 3D (flat-wall self-occlusion) | bias: 0.000 | power: 2"),
+        std::string("L: ") + (sharedLighting ? "Shared: albedo 0.95 | ambient 0.30 | diffuse 0.50 | specular 0.10"
+            : (learn ? "Tutorial lighting: blue point light, albedo 0.95"
+                     : "Tutorial lighting: directional light, textured materials"))
+    };
 }
 
+int main()
+{
+    // glfw: initialize and configure
+    // ------------------------------
+    if (!glfwInit())
+    {
+        std::cout << "Failed to initialize GLFW" << std::endl;
+        return -1;
+    }
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+#ifdef __APPLE__
+    // A core-profile context on macOS requires forward compatibility.
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
+    // glfw window creation
+    // --------------------
+    /* creates and configures default framebuffer */
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "SSAO", nullptr, nullptr);
+    if (!window)
+    {
+        std::cout << "Failed to create GLFW window" << std::endl;
+        glfwTerminate();
+        return -1;
+    }
+    glfwMakeContextCurrent(window);
+    glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
+    glfwSetCursorPosCallback(window, mouse_callback);
+    glfwSetScrollCallback(window, scroll_callback);
+    // Keep the mouse cursor visible for the Alt + mouse camera controls.
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+
+    // glad: load all OpenGL function pointers
+    // ---------------------------------------
+    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
+    {
+        std::cout << "Failed to initialize GLAD" << std::endl;
+        glfwTerminate();
+        return -1;
+    }
+
+    icon(window);
+    sample_help::initialize(window, {
+        {"Esc", "Exit sample"},
+        {"F2", "Toggle fullscreen / windowed"},
+        {"Alt + LMB", "Orbit camera"},
+        {"Alt + MMB", "Pan camera"},
+        {"Alt + RMB", "Dolly camera"},
+        {"Mouse wheel", "Zoom camera"},
+        {"I", "Cycle SSAO implementation"},
+        {"L", "Toggle shared / tutorial lighting"},
+        {"A", "Cycle lighting: AO / no AO / AO only"},
+        {"B", "Toggle blur"},
+        {"D", "Toggle grayscale AO view"},
+        {"N", "Toggle Hammersley (LearnOpenGL)"},
+        {"F", "Toggle OGLDev flat-surface fix"},
+        {"Q / E", "Adjust radius / OGLDev depth range"}
+    });
+    // configure global OpenGL state
+    // -----------------------------
+    /* DEPTH BUFFER */
+    glEnable(GL_DEPTH_TEST);
+    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+
+    // build and compile our shader program
+    // ------------------------------------
+    auto shader = [](const char* vertex, const char* fragment) {
+        return Shader(FileSystem::getSamplePath(vertex).c_str(), FileSystem::getSamplePath(fragment).c_str());
+    };
+    Shader geometryLearn = shader("shader/gBufferShader.vert", "shader/gBufferShader.frag");
+    Shader geometryPosition = shader("shader/oglGPass.vert", "shader/oglGPass.frag");
+    Shader geometryDepth = shader("shader/oglGPass.vert", "shader/oglDepth.frag");
+    Shader lightingLearn = shader("shader/ssao.vert", "shader/ssao_lighting.frag");
+    Shader lightingOGLDev = shader("shader/oglLighting.vert", "shader/oglLighting.frag");
+    Shader ssaoLearn = shader("shader/ssao.vert", "shader/ssao.frag");
+    // Both OGLDev modes use the same kernel and depth test for direct comparison.
+    Shader ssaoOGLDev = shader("shader/oglssao.vert", "shader/oglssao.frag");
+    Shader blurLearn = shader("shader/ssao.vert", "shader/ssao_blur.frag");
+    Shader blurOGLDev = shader("shader/oglBlur.vert", "shader/oglBlur.frag");
+    Shader debugShader = shader("shader/ssao.vert", "shader/ssao_debug.frag");
+
+    // load models
+    // -----------
+    nanosuit = Model(FileSystem::getPath("content/models/nanosuit/nanosuit.obj").c_str());
+
+    // textures
+    // --------
+    woodTexture = loadTexture(FileSystem::getPath("content/images/wood.png").c_str(), false);
+
+    // configure g-buffer framebuffer
+    // ------------------------------
+    // Attachment setup and completeness checks are in SSAOGBuffer::initialize.
+    int renderWidth = std::max(framebufferWidth, 1);
+    int renderHeight = std::max(framebufferHeight, 1);
+    SSAOGBuffer gBuffer;
+    if (!gBuffer.initialize(renderWidth, renderHeight, implementation))
+    {
+        gBuffer.release();
+        sample_help::shutdown();
+        glfwTerminate();
+        return -1;
+    }
+    SSAOImplementation bufferImplementation = implementation;
+
+    // create framebuffer to hold SSAO processing stage
+    // -----------------------------------------------
+    // The first framebuffer stores AO; the second holds the optional blur stage.
+    GLuint aoFramebuffers[2], aoTextures[2];
+    glGenFramebuffers(2, aoFramebuffers);
+    glGenTextures(2, aoTextures);
+    auto resizeAOBuffers = [&](int width, int height) {
+        for (int i = 0; i < 2; ++i)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, aoFramebuffers[i]);
+            glBindTexture(GL_TEXTURE_2D, aoTextures[i]);
+            // SSAO color buffer
+            // Ambient occlusion result --> single grayscale value
+            // we only need a single GL_RED component
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+            // OGLDev's blur uses half-texel offsets, which require linear filtering.
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, aoTextures[i], 0);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            {
+                std::cout << (i == 0 ? "SSAO Framebuffer not complete!" : "SSAO Blur Framebuffer not complete!") << std::endl;
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                return false;
+            }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return true;
+    };
+    if (!resizeAOBuffers(renderWidth, renderHeight))
+    {
+        gBuffer.release();
+        glDeleteFramebuffers(2, aoFramebuffers);
+        glDeleteTextures(2, aoTextures);
+        sample_help::shutdown();
+        glfwTerminate();
+        return -1;
+    }
+
+    // generate sample kernel
+    // ----------------------
+    std::uniform_real_distribution<float> randomFloats(0.0f, 1.0f);
+    // random floats between 0.0 - 1.0
+    std::default_random_engine generator;
+    std::vector<glm::vec3> ssaoKernel, oglKernel, ssaoNoise;
+    for (unsigned int i = 0; i < KERNEL_SIZE; ++i) // 64 sample values
+    {
+        // varying the x and y direction in tangent space between -1.0 and 1.0
+        glm::vec3 sample(randomFloats(generator) * 2.0f - 1.0f,
+                         randomFloats(generator) * 2.0f - 1.0f,
+                         randomFloats(generator)); // varying z direction between 0.0 and 1.0
+        // if we'd vary the z direction between -1.0 and 1.0 as well, we'd
+        // have a sphere sample kernel
+        sample = glm::normalize(sample) * randomFloats(generator);
+        float scale = float(i) / float(KERNEL_SIZE);
+        // scale samples s.t. they're more aligned to center of kernel / close to the origin
+        // Use an acceleration function so more points are
+        // located closer to the origin
+        scale = lerp(0.1f, 1.0f, scale * scale);
+        ssaoKernel.push_back(sample * scale);
+
+        // ogldev: the unnormalized 3D kernel uses both positive and negative z directions.
+        glm::vec3 sphereSample(randomFloats(generator) * 2.0f - 1.0f,
+                               randomFloats(generator) * 2.0f - 1.0f,
+                               randomFloats(generator) * 2.0f - 1.0f);
+        oglKernel.push_back(sphereSample * scale);
+    }
+
+    // generate noise texture
+    // to reduce number of samples required
+    // ----------------------------
+    // Introducing some randomness onto the LearnOpenGL sample kernels:
+    // 4x4 array of random rotation vectors oriented around the
+    // tangent-space surface normal.
+    for (int i = 0; i < 16; ++i)
+        ssaoNoise.emplace_back(randomFloats(generator) * 2.0f - 1.0f,
+                               randomFloats(generator) * 2.0f - 1.0f,
+                               0.0f); // leave z at 0.0 so we rotate around the z axis (in tangent space)
+
+    // reduce number of samples necessary to get good results
+    // create small texture of random rotation vectors that we tile over the screen
+    // create 4x4 texture that holds the random rotation vectors
+    GLuint noiseTexture;
+    glGenTextures(1, &noiseTexture);
+    glBindTexture(GL_TEXTURE_2D, noiseTexture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, 4, 4, 0, GL_RGB, GL_FLOAT, ssaoNoise.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // set wrapping method to GL_REPEAT (properly tiles over the screen)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT); // repeat texNoise all over the screen
+
+    // Shader configuration
+    // --------------------
+    lightingLearn.use();
+    lightingLearn.setInt("gPosition", 0);
+    lightingLearn.setInt("gNormal", 1);
+    lightingLearn.setInt("gAlbedo", 2);
+    lightingLearn.setInt("ssao", 3);
+    ssaoLearn.use();
+    ssaoLearn.setInt("gPosition", 0);
+    ssaoLearn.setInt("gNormal", 1);
+    ssaoLearn.setInt("texNoise", 2);
+    ssaoOGLDev.use();
+    ssaoOGLDev.setInt("gPositionMap", 0);
+    ssaoOGLDev.setInt("gDepthMap", 1);
+    // Send kernel samples once; projection and rotation settings update each frame.
+    for (unsigned int i = 0; i < KERNEL_SIZE; ++i)
+    {
+        ssaoLearn.use();
+        ssaoLearn.setVec3("samples[" + std::to_string(i) + "]", ssaoKernel[i]);
+        ssaoOGLDev.use();
+        ssaoOGLDev.setVec3("gKernel[" + std::to_string(i) + "]", oglKernel[i]);
+    }
+    blurLearn.use();
+    blurLearn.setInt("ssaoInput", 0);
+    blurOGLDev.use();
+    blurOGLDev.setInt("gColorMap", 0);
+    debugShader.use();
+    debugShader.setInt("ssaoInput", 0);
+    lightingOGLDev.use();
+    // Model::Draw binds material textures starting at unit zero. Reserve a unit
+    // above those material slots so the AO map survives mesh rendering.
+    lightingOGLDev.setInt("gAOMap", 15);
+    lightingOGLDev.setVec3("gConstantAlbedo", glm::vec3(0.95f));
+    lightingOGLDev.setVec2("gScreenSize", glm::vec2(renderWidth, renderHeight));
+    // lighting info
+    // -------------
+    /* LIGHTING */
+    lightingOGLDev.setVec3("gDirectionalLight.Base.Color", glm::vec3(1.0f));
+    lightingOGLDev.setVec3("gDirectionalLight.Direction", glm::vec3(0.0f, -1.0f, 0.0f));
+    lightingOGLDev.setFloat("gDirectionalLight.Base.AmbientIntensity", 0.5f);
+    lightingOGLDev.setFloat("gDirectionalLight.Base.DiffuseIntensity", 0.6f);
+    lightingOGLDev.setFloat("gMatSpecularIntensity", 0.2f);
+    lightingOGLDev.setFloat("gSpecularPower", 32.0f);
+    // set initial camera rotation
+    camera.rotate(0, -45 * 10);
+
+    auto updateTitle = [&]() {
+        std::string title = std::string("SSAO - ") + implementationNames[static_cast<int>(implementation)];
+        if (implementation != SSAOImplementation::LearnOpenGL)
+            title += oglSelfOcclusionFix ? " - hemisphere fix" : " - reference";
+        title += " (I: implementation, H: help)";
+        glfwSetWindowTitle(window, title.c_str());
+        std::cout << title << std::endl;
+    };
+    updateTitle();
+    bool titleFix = oglSelfOcclusionFix;
+    auto bindTexture = [](int unit, GLuint texture) {
+        glActiveTexture(GL_TEXTURE0 + unit);
+        glBindTexture(GL_TEXTURE_2D, texture);
+    };
+    bool framebufferFailed = false;
+    // render loop
+    // -----------
+    while (!glfwWindowShouldClose(window))
+    {
+        // Set frame time
+        float currentFrame = static_cast<float>(glfwGetTime());
+        deltaTime = currentFrame - lastFrame;
+        lastFrame = currentFrame;
+        // Check and call events
+        processInput(window);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        if (framebufferWidth <= 0 || framebufferHeight <= 0)
+        {
+            // No rendering, allocations, or aspect-ratio division while minimized.
+            glfwWaitEventsTimeout(0.1);
+            continue;
+        }
+        const bool resized = framebufferWidth != renderWidth || framebufferHeight != renderHeight;
+        const bool implementationChanged = bufferImplementation != implementation;
+        if (resized || implementationChanged)
+        {
+            if (!gBuffer.initialize(framebufferWidth, framebufferHeight, implementation)
+                || (resized && !resizeAOBuffers(framebufferWidth, framebufferHeight)))
+            {
+                framebufferFailed = true;
+                break;
+            }
+            renderWidth = framebufferWidth;
+            renderHeight = framebufferHeight;
+            bufferImplementation = implementation;
+        }
+        if (implementationChanged || titleFix != oglSelfOcclusionFix)
+        {
+            updateTitle();
+            titleFix = oglSelfOcclusionFix;
+        }
+        glViewport(0, 0, renderWidth, renderHeight);
+        const bool learn = implementation == SSAOImplementation::LearnOpenGL;
+        const bool depthOnly = implementation == SSAOImplementation::OGLDevDepth;
+        // camera
+        // ------
+        glm::mat4 projection = glm::perspective(glm::radians(camera.Zoom), float(renderWidth) / renderHeight, 0.1f, 500.0f);
+        glm::mat4 view = camera.GetViewMatrix();
+
+        // render
+        // ------
+        // 1. geometry pass: render scene's geometry/color data into gbuffer
+        // -----------------------------------------------------------------
+        // LearnOpenGL stores a full G-buffer, OGLDev stores view-space position
+        // or depth only, according to the active implementation.
+        glEnable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, gBuffer.framebuffer);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_DEPTH_BUFFER_BIT | (depthOnly ? 0 : GL_COLOR_BUFFER_BIT));
+        Shader& geometry = learn ? geometryLearn : (depthOnly ? geometryDepth : geometryPosition);
+        geometry.use();
+        geometry.setMat4("projection", projection);
+        geometry.setMat4("view", view);
+        drawScene(geometry);
+
+        // 2. generate SSAO texture
+        // ------------------------
+        // Fullscreen passes must not depend on the scene depth state.
+        glDisable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, aoFramebuffers[0]);
+        Shader& ssao = learn ? ssaoLearn : ssaoOGLDev;
+        ssao.use();
+        ssao.setMat4("projection", projection);
+        if (learn)
+        {
+            ssao.setBool("use_hammersley", hammersley);
+            ssao.setFloat("radius", radius);
+            bindTexture(0, gBuffer.position);
+            bindTexture(1, gBuffer.normal);
+            bindTexture(2, noiseTexture);
+        }
+        else
+        {
+            ssao.setBool("gReconstructPosition", depthOnly);
+            ssao.setBool("gFixSelfOcclusion", oglSelfOcclusionFix);
+            ssao.setFloat("gSampleRad", oglDepthRange);
+            ssao.setFloat("gAspectRatio", float(renderWidth) / renderHeight);
+            ssao.setFloat("gTanHalfFOV", std::tan(glm::radians(camera.Zoom) * 0.5f));
+            bindTexture(0, gBuffer.position);
+            bindTexture(1, gBuffer.depth);
+        }
+        renderQuad(); // Render to a Full Screen Quad
+
+        // 3. blur SSAO texture to remove noise
+        // ------------------------------------
+        // Both AO textures clamp at the screen edges.
+        if (blur)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, aoFramebuffers[1]);
+            Shader& blurShader = learn ? blurLearn : blurOGLDev;
+            blurShader.use();
+            bindTexture(0, aoTextures[0]);
+            renderQuad(); // Render to a Full Screen Quad
+        }
+        GLuint aoTexture = aoTextures[blur ? 1 : 0];
+
+        // 4. Lighting Pass or grayscale AO display. A cycles the same
+        // AO / unoccluded / AO-only comparison in every implementation.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (debug || lightingMode == 2)
+        {
+            // debug mode only shows the SSAO texture
+            debugShader.use();
+            bindTexture(0, aoTexture);
+            renderQuad();
+        }
+        else if (learn && !sharedLighting)
+        {
+            // lighting pass: traditional deferred Blinn-Phong lighting with added screen-space ambient occlusion
+            // -----------------------------------------------------------------------------------------------------
+            lightingLearn.use();
+            lightingLearn.setBool("useSSAO", lightingMode == 0);
+            // send light relevant uniforms
+            lightingLearn.setVec3("light.Position", glm::vec3(view * glm::vec4(2.0f, 4.0f, -2.0f, 1.0f)));
+            lightingLearn.setVec3("light.Color", glm::vec3(0.2f, 0.2f, 0.7f));
+            // Update attenuation parameters
+            // The constant term is 1.0 in the shader, so it is not sent as a uniform.
+            lightingLearn.setFloat("light.Linear", 0.09f);
+            lightingLearn.setFloat("light.Quadratic", 0.032f);
+            bindTexture(0, gBuffer.position);
+            bindTexture(1, gBuffer.normal);
+            bindTexture(2, gBuffer.albedo);
+            bindTexture(3, aoTexture); // add extra SSAO texture to lighting pass
+            renderQuad();
+        }
+        else
+        {
+            // Lighting Pass: render scene geometry with directional lighting and AO.
+            // Shared lighting uses the same material and light for every AO mode.
+            glEnable(GL_DEPTH_TEST);
+            lightingOGLDev.use();
+            lightingOGLDev.setMat4("projection", projection);
+            lightingOGLDev.setMat4("view", view);
+            lightingOGLDev.setInt("gShaderType", lightingMode);
+            lightingOGLDev.setVec2("gScreenSize", glm::vec2(renderWidth, renderHeight));
+            lightingOGLDev.setBool("gUseConstantAlbedo", sharedLighting);
+            // Keep the shared white material below clipping while preserving
+            // the tutorial's original light intensities in reference mode.
+            lightingOGLDev.setFloat("gDirectionalLight.Base.AmbientIntensity", sharedLighting ? 0.3f : 0.5f);
+            lightingOGLDev.setFloat("gDirectionalLight.Base.DiffuseIntensity", sharedLighting ? 0.5f : 0.6f);
+            lightingOGLDev.setFloat("gMatSpecularIntensity", sharedLighting ? 0.1f : 0.2f);
+            lightingOGLDev.setVec3("gEyeWorldPos", camera.Position);
+            bindTexture(15, aoTexture); // add extra SSAO texture to lighting pass
+            drawScene(lightingOGLDev);
+        }
+        // glfw: swap buffers and poll IO events (keys pressed/released, mouse moved etc.)
+        // -------------------------------------------------------------------------------
+        sample_help::render(0, statusLines(window));
+        glfwSwapBuffers(window);
+        glfwPollEvents();
+    }
+    // optional: de-allocate all resources once they've outlived their purpose:
+    // ------------------------------------------------------------------------
+    gBuffer.release();
+    glDeleteFramebuffers(2, aoFramebuffers);
+    glDeleteTextures(2, aoTextures);
+    glDeleteTextures(1, &noiseTexture);
+    sample_help::shutdown();
+    // glfw: terminate, clearing all previously allocated GLFW resources.
+    // ------------------------------------------------------------------
+    glfwTerminate();
+    return framebufferFailed ? -1 : 0;
+}
 
 void drawScene(Shader shader) {
 	glm::mat4 model;
@@ -739,22 +708,60 @@ void processInput(GLFWwindow *window)
 	if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, true);
 
-	float cameraSpeed = 2.5f * deltaTime; // adjust accordingly
+    const bool fullscreenDown = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS;
+    if (fullscreenDown && !fullscreenKeyPressed)
+    {
+        if (glfwGetWindowMonitor(window))
+            glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, GLFW_DONT_CARE);
+        else
+        {
+            GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+            const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+            if (mode)
+            {
+                glfwGetWindowPos(window, &windowedX, &windowedY);
+                glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+                glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+            }
+            else
+                std::cout << "Failed to enter fullscreen: no monitor video mode available" << std::endl;
+        }
+        firstMouse = true;
+    }
+    fullscreenKeyPressed = fullscreenDown;
 
-// this make issues due to code requires screen size
-//	if (glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS)
-//	{
-//		const GLFWvidmode* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-//		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
-//	}
+    if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS)
+        i_pressed = true;
+    if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE && i_pressed)
+    {
+        implementation = static_cast<SSAOImplementation>(
+            (static_cast<int>(implementation) + 1) % static_cast<int>(SSAOImplementation::Count));
+        i_pressed = false;
+    }
+
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS)
+        l_pressed = true;
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_RELEASE && l_pressed)
+    {
+        sharedLighting = !sharedLighting;
+        l_pressed = false;
+    }
+
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS)
+        f_pressed = true;
+    if (glfwGetKey(window, GLFW_KEY_F) == GLFW_RELEASE && f_pressed)
+    {
+        oglSelfOcclusionFix = !oglSelfOcclusionFix;
+        f_pressed = false;
+    }
 
 	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
 		a_pressed = true;
 	}
 
 	if (glfwGetKey(window, GLFW_KEY_A) == GLFW_RELEASE && a_pressed) {
-		shaderTypeOGLDev++;
-		shaderTypeOGLDev %= 3;
+		lightingMode++;
+		lightingMode %= 3;
 		a_pressed = false;
 	}
 
@@ -788,19 +795,11 @@ void processInput(GLFWwindow *window)
 		n_pressed = false;
 	}
 
-	if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) {
-		if (radius > 0.0f) {
-			radius -= 0.005f;
-		}
-		else {
-			radius = 0.0f;
-		}
-		std::cout << "Radius:" << radius << std::endl;
-	}
-	else if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) {
-		radius += 0.005f;
-		std::cout << "Radius:" << radius << std::endl;
-	}
+    float& sampleRange = implementation == SSAOImplementation::LearnOpenGL ? radius : oglDepthRange;
+    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
+        sampleRange = std::max(0.0f, sampleRange - deltaTime * 0.5f);
+    else if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
+        sampleRange += deltaTime * 0.5f;
 
 }
 
@@ -908,7 +907,9 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height)
 {
 	// make sure the viewport matches the new window dimensions; note that width and 
 	// height will be significantly larger than specified on retina displays.
-	glViewport(0, 0, width, height);
+	// Render targets and viewport are resized together at the start of the next frame.
+	framebufferWidth = width;
+	framebufferHeight = height;
 }
 
 // utility function for loading a 2D texture from file

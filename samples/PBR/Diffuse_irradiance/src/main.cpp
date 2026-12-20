@@ -29,6 +29,7 @@ void mouse_callback(GLFWwindow* window, double xpos, double ypos);
 // current Mouse position 
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
 void processInput(GLFWwindow *window);
+void updateWindowTitle(GLFWwindow* window);
 /* load texture */
 unsigned int loadTexture(const char *path, bool gammaCorrection);
 
@@ -51,9 +52,17 @@ float deltaTime = 0.0f; // time between current frame and last frame
 float lastFrame = 0.0f; // time of last frame
 
 bool envMapIrradiance = false;
-bool i_pressed = false;
-
+// HDR environments
+const char* hdrNames[] = {"Newport loft", "Empty workshop", "Thatch chapel"};
+const char* hdrPaths[] = {
+	"content/images/newport_loft.hdr",
+	"content/images/empty_workshop_2k.hdr",
+	"content/images/thatch_chapel_2k.hdr"
+};
+constexpr int envMaps = sizeof(hdrPaths) / sizeof(hdrPaths[0]);
 int hdrImage = 0;
+bool nextEnvironmentKeyPressed = false;
+bool backgroundKeyPressed = false;
 
 // irradiance map resolution
 const int IRRADIANCE_WIDTH = 64;
@@ -118,8 +127,11 @@ int main()
 		{"Alt + RMB", "Dolly camera"},
 		{"Mouse wheel", "Zoom camera"},
 		{"I", "Toggle irradiance map"},
-		{"1 / 2 / 3", "Select environment"}
+		{"1 / 2 / 3", "Select HDRI: loft / workshop / chapel"},
+		{"N", "Next HDRI"}
 	});
+
+	updateWindowTitle(window);
 
 	// configure global OpenGL state
 	// -----------------------------
@@ -136,7 +148,7 @@ int main()
 	Shader backgroundShader(FileSystem::getSamplePath("shader/background.vert").c_str(), FileSystem::getSamplePath("shader/background.frag").c_str());
 
 	pbrShader.use();
-	pbrShader.setInt("irrandianceMap", 0);
+	pbrShader.setInt("irradianceMap", 0);
 	pbrShader.setVec3("albedo", 0.5f, 0.0f, 0.0f);
 	pbrShader.setFloat("ao", 1.0f);
 
@@ -174,30 +186,25 @@ int main()
 	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
 	glBindRenderbuffer(GL_RENDERBUFFER, captureRBO);
 
-	// ENV MAPS 0-3
-	const int envMaps = 3;
-	unsigned int hdrTexture[envMaps];
-	unsigned int irradianceMap[envMaps];
-	unsigned int envCubemap[envMaps];
-	
-	vector<std::string> paths;
-	paths.push_back(FileSystem::getPath("content/images/newport_loft.hdr"));
-	paths.push_back(FileSystem::getPath("content/images/empty_workshop_2k.hdr"));
-	paths.push_back(FileSystem::getPath("content/images/thatch_chapel_2k.hdr"));
+	// Precompute every HDRI so switching also changes the sphere lighting instantly.
+	unsigned int irradianceMap[envMaps]{};
+	unsigned int envCubemap[envMaps]{};
 
 	for (int envMap = 0; envMap < envMaps; envMap++) {
-		std::cout << envMap << ": " << paths[envMap] << std::endl;
+		const std::string path = FileSystem::getPath(hdrPaths[envMap]);
+		std::cout << envMap + 1 << ": " << path << std::endl;
+		unsigned int hdrTexture = 0;
 
 		// load the HDR environment map
 		// ---------------------------------
 		stbi_set_flip_vertically_on_load(true);
 		int width, height, nrComponents;
-		float* data = stbi_loadf(paths[envMap].c_str(), & width, & height, & nrComponents, 0);
+		float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 3);
 		
 		if (data)
 		{
-			glGenTextures(1, &hdrTexture[envMap]);
-			glBindTexture(GL_TEXTURE_2D, hdrTexture[envMap]);
+			glGenTextures(1, &hdrTexture);
+			glBindTexture(GL_TEXTURE_2D, hdrTexture);
 			// load HDR image 
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);	// note: specification texture's data as float
 
@@ -209,7 +216,10 @@ int main()
 			stbi_image_free(data);
 		}
 		else {
-			std::cout << "Failed to load HDR image." << std::endl;
+			std::cerr << "Failed to load HDR image: " << path << std::endl;
+			sample_help::shutdown();
+			glfwTerminate();
+			return -1;
 		}
 
 		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
@@ -251,7 +261,7 @@ int main()
 		equirectangulatToCubemapShader.setInt("equirectangularMap", 0);
 		equirectangulatToCubemapShader.setMat4("projection", captureProjection);
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, hdrTexture[envMap]);
+		glBindTexture(GL_TEXTURE_2D, hdrTexture);
 
 		glViewport(0, 0, 512, 512);	// don't forget to configure the viewport to the capture dimensions; note dimension match the envCubeMap setup
 		glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
@@ -264,6 +274,8 @@ int main()
 			renderCube();	// render unit cube
 		}
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+		glDeleteTextures(1, &hdrTexture);
 
 		// pbr: create an irradiance cubemap, and re-scale capture FBO to irradiance scale.
 		// --------------------------------------------------------------------------------
@@ -409,6 +421,8 @@ int main()
 
 	// optional: de-allocate all resources once they've outlived their purpose:
 	// ------------------------------------------------------------------------
+	glDeleteTextures(envMaps, envCubemap);
+	glDeleteTextures(envMaps, irradianceMap);
 	glDeleteRenderbuffers(1, &captureRBO);
 	glDeleteFramebuffers(1, &captureFBO);
 
@@ -436,26 +450,44 @@ void processInput(GLFWwindow *window)
 		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
 	}
 
-	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS) {
-		i_pressed = true;
-	}
-	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE && i_pressed) {
-		envMapIrradiance = !envMapIrradiance;
-		i_pressed = false;
-	}
-
-	if (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS) {
+	const int previousHdrImage = hdrImage;
+	if (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS)
 		hdrImage = 0;
-	}
-
-	if (glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS) {
+	if (glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS)
 		hdrImage = 1;
-	}
-
-	if (glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS) {
+	if (glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS)
 		hdrImage = 2;
-	}
+	bool changed = hdrImage != previousHdrImage;
 
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS && !nextEnvironmentKeyPressed)
+	{
+		hdrImage = (hdrImage + 1) % envMaps;
+		nextEnvironmentKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_N) == GLFW_RELEASE)
+		nextEnvironmentKeyPressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS && !backgroundKeyPressed)
+	{
+		envMapIrradiance = !envMapIrradiance;
+		backgroundKeyPressed = true;
+		changed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_I) == GLFW_RELEASE)
+		backgroundKeyPressed = false;
+
+	if (changed)
+		updateWindowTitle(window);
+
+}
+
+void updateWindowTitle(GLFWwindow* window)
+{
+	const std::string title = std::string("PBR - Diffuse Irradiance | ")
+		+ hdrNames[hdrImage]
+		+ (envMapIrradiance ? " | Irradiance" : " | Environment");
+	glfwSetWindowTitle(window, title.c_str());
 }
 
 // glfw: whenever the mouse moves, this callback is called
