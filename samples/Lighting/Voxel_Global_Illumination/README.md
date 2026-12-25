@@ -24,8 +24,9 @@ Optional `--capture image.ppm` saves frame 30 and continues running.
 | Alt + left / middle / right mouse | Rotate / pan / dolly camera |
 | Mouse wheel | Zoom |
 | R | Reset camera |
-| T | Combined / direct / indirect / cone visibility |
-| V | Scene / voxel albedo / voxel radiance |
+| T | Combined / direct / indirect / cone visibility / specular |
+| , / . | Decrease / increase specular roughness |
+| V | Scene / voxel opacity and albedo / emissive voxel view |
 | F / N | Toggle horizontal radiance slice / cycle its mip |
 | [ / ] | Lower / raise slice |
 | G | Switch 64 / 128 grid resolution |
@@ -39,18 +40,26 @@ white floor. **V**, **F**, and **N** expose the volume and its filtered mips.
 
 ## Rendering
 
-The numbered steps in `main()` allocate the volumes, voxelize axis-aligned
-boxes, inject shadowed direct light and emission, generate radiance/opacity
-mips, and gather indirect light with five hemisphere cones. Wider cone
-footprints sample coarser mips. The volume is reused until geometry, materials,
-lighting, or grid resolution changes. Keyboard input is handled in
-`processInput()`, with separate mouse, scroll, and resize callbacks as in the
-other lighting examples. Camera, shaders, and help use the shared modules.
+The three passes follow lecture 05, *Strahlen-basierte Beleuchtung*.
 
-This example supports procedural boxes and one diffuse bounce. Coarse voxels,
-isotropic filtering, and ray offsets can cause light leakage, blocky shadows,
-and lost contact detail. Moving geometry rebuilds the whole volume. Texture
-storage is approximately **5.29 MiB** at 64 cubed and **42.29 MiB** at 128 cubed.
+1. **Voxel Opacity Model** — `voxelize.comp` tests each cell against the room's
+   boxes and records opacity, albedo, the closest surface point and emission.
+   Press **Space** to move a box and rebuild the grid. Moving the camera reuses it.
+2. **Emissive Voxel View** — `rsm.frag` renders depth and diffuse reflected
+   radiance from the light. `inject.comp` transfers light to visible voxels
+   and adds self-emission. **L** updates lighting while reusing the opacity grid.
+   The depth bias follows the surface slope to reduce self-shadowing.
+3. **Cone Tracing** — `scene.frag` samples progressively coarser mip levels as
+   each cone widens. Accumulated opacity attenuates more distant contributions.
+   Five cones cover the hemisphere for diffuse lighting. In the specular view,
+   one cone follows the reflection direction. Press **.** to widen it.
+
+Direct lighting has zero indirect bounces. Gathering directly lit voxels
+adds one bounce. Additional bounces would require updating the volume again.
+
+The sample uses a dense 3D texture and axis-aligned boxes. It rebuilds the
+whole grid for moving geometry. Coarse voxels and isotropic mip filtering
+can cause light leaks, blurred reflections and loss of contact detail.
 
 ## References
 

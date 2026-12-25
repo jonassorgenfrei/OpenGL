@@ -2,17 +2,6 @@
 
 Each example is a separate executable with its own source and shader files.
 
-## [Voxel Global Illumination](Voxel_Global_Illumination/)
-
-Demonstrates one diffuse light bounce with voxel cone tracing in a procedural room.
-Compute shaders voxelize solid boxes and inject shadowed direct light and emission.
-A mipmapped radiance/opacity volume supplies increasingly wide cone footprints.
-Five hemisphere cones gather indirect light, producing color bleeding onto nearby surfaces.
-T compares combined, direct-only, indirect-only, and cone-visibility rendering.
-V inspects voxel albedo and radiance; F, N, and brackets inspect horizontal mip slices.
-G switches 64/128 grids, C neutralizes wall colors, and Space moves a box and rebuilds the volume.
-Requires OpenGL 4.3; see the sample README for controls and limitations.
-
 ## [Advanced Lighting](Advanced_Lighting/)
 
 Compares lighting models on a textured surface viewed with an interactive camera.
@@ -132,3 +121,12 @@ A small noise texture varies the sampling orientation across the screen.
 An optional blur pass smooths the occlusion result before the final lighting composition.
 B toggles blur, D shows debug output, and Q or E changes the sample radius.
 The default LearnOpenGL path also offers Hammersley sampling through the N key.
+
+## [Voxel-Based Global Illumination](Voxel_Global_Illumination/)
+
+Voxelizes a room of colored boxes into a 3D opacity grid.
+A reflective shadow map supplies directly reflected light to the emissive voxel view.
+Five cones gather one diffuse bounce from filtered radiance and opacity.
+Press T to compare lighting terms or inspect a single specular cone.
+Use V to inspect the two voxel views and Space to move a box.
+The compute shaders require OpenGL 4.3.
