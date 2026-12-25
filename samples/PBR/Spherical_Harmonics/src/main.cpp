@@ -37,6 +37,7 @@ int hdrImage = 1;
 int level = 0;
 float rotation = 0.0f;
 bool showSphere = true;
+bool mirror = false;
 bool smoothBands = true;
 
 int main()
@@ -93,7 +94,8 @@ int main()
 		{"R", "Reset rotation"},
 		{"N", "Next HDRI"},
 		{"W", "Toggle SH smoothing"},
-		{"S", "Show / hide sphere"}
+		{"S", "Show / hide sphere"},
+		{"M", "Toggle mirror / rough sphere"}
 	});
 
 	stbi_set_flip_vertically_on_load(true);
@@ -151,6 +153,7 @@ int main()
 		shader.setInt("level", level);
 		shader.setFloat("rotation", glm::radians(rotation));
 		shader.setBool("showSphere", showSphere);
+		shader.setBool("mirror", mirror);
 		shader.setBool("smoothBands", smoothBands);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, textures[1]);
@@ -170,6 +173,7 @@ int main()
 			selection + "  |  Dome " + std::to_string(int(rotation)) + " deg",
 			std::string(hdrNames[hdrImage]) + "  |  " + std::to_string(width) + " x " + std::to_string(height)
 				+ "  |  " + std::to_string(width * height * 6 / 1024) + " KiB (RGB16F base image)"
+				+ (showSphere ? (mirror ? "  |  M: Mirror" : "  |  M: Rough") : "  |  Sphere hidden")
 		});
 		glfwSwapBuffers(window);
 		glfwPollEvents();
@@ -273,17 +277,22 @@ void processInput(GLFWwindow* window, float deltaTime)
 	if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS)
 		rotation = 0.0f;
 
-	static bool nextPressed = false, spherePressed = false, windowPressed = false;
+	static bool nextPressed = false, spherePressed = false;
+	static bool windowPressed = false, materialPressed = false;
 	bool next = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
-	bool windowKey = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
 	bool sphere = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
+	bool windowKey = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
+	bool material = glfwGetKey(window, GLFW_KEY_M) == GLFW_PRESS;
 	if (next && !nextPressed)
 		hdrImage = (hdrImage + 1) % 3;
 	if (sphere && !spherePressed)
 		showSphere = !showSphere;
 	if (windowKey && !windowPressed)
 		smoothBands = !smoothBands;
-	windowPressed = windowKey;
+	if (material && !materialPressed)
+		mirror = !mirror;
 	nextPressed = next;
 	spherePressed = sphere;
+	windowPressed = windowKey;
+	materialPressed = material;
 }

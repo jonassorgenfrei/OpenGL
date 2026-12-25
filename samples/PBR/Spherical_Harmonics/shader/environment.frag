@@ -8,6 +8,7 @@ uniform vec3 coefficients[81];
 uniform int level;
 uniform float rotation;
 uniform bool showSphere;
+uniform bool mirror;
 uniform bool smoothBands;
 
 const float PI = 3.14159265359;
@@ -80,10 +81,22 @@ void main()
         vec3 V = vec3(-1.0, 0.0, 0.0);
         vec3 R = reflect(-V, N);
 
-        // Neutral gray preserves the color of the light. The glossy coating
-        // reflects sharper details, especially at grazing angles (Schlick).
-        float fresnel = 0.04 + 0.96 * pow(1.0 - dot(N, V), 5.0);
-        color = mix(0.35 * lighting(N, true), lighting(R, false), fresnel);
+        if (mirror)
+        {
+            // A perfect mirror samples a single direction. Any blur still
+            // visible here comes from the environment representation itself.
+            color = lighting(R, false);
+        }
+        else
+        {
+            // Approximate a very rough coating with a broad cosine lobe around R.
+            // Reuse the diffuse convolution, but center it on R instead of N.
+            // This keeps the material comparison independent of SH smoothing.
+            vec3 diffuse = 0.35 * lighting(N, true);
+            vec3 reflection = lighting(R, true);
+            float fresnel = 0.04 + 0.96 * pow(1.0 - dot(N, V), 5.0);
+            color = mix(diffuse, reflection, fresnel);
+        }
     }
     else
     {

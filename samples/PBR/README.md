@@ -25,7 +25,9 @@ The window title identifies the current HDRI and background mode; H shows the co
 ## [Spherical Harmonics](Spherical_Harmonics/)
 
 Press 0 to see the original HDRI and 1 through 9 to reconstruct it with that many bands.
-Watch the skylights in the loft and their reflection on the sphere as you add bands.
+Press M to switch the sphere between a rough gray surface (default) and a perfect mirror.
+At level 0, compare the sharp window reflections in the mirror with the broad highlights
+on the rough surface. Then add SH bands and watch how much detail returns in the mirror.
 Hold Left or Right to rotate the dome. R resets the angle, S hides or shows the sphere,
 N cycles through the loft, chapel and workshop, and H shows the controls.
 
@@ -40,7 +42,8 @@ The overlay compares packed RGB32F coefficients (12 bytes each) with the RGB16F 
 | RGB coefficients | 1 | 4 | 9 | 16 | 25 | 36 | 49 | 64 | 81 |
 | Bytes | 12 | 48 | 108 | 192 | 300 | 432 | 588 | 768 | 972 |
 
-The fragment shader evaluates radiance along the reflection vector. For diffuse lighting
+The mirror samples radiance along the reflection vector. The rough coating approximates
+a broad reflection by centering a cosine lobe on that same vector. For diffuse lighting
 it evaluates the same sum along the surface normal with a cosine convolution weight per band.
 At level 0 a separate pass integrates a downsampled HDRI for the diffuse reference.
 Try W to disable smoothing and compare levels 3 and 9. The diffuse lighting changes less
