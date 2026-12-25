@@ -38,7 +38,7 @@ GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Object> objects;
 double lastMouseX = 0, lastMouseY = 0;
 int dragButton = -1;
-int mode = 0, sampleIndex = 1, resolutionIndex = 1, attachment = 3;
+int mode = 0, sampleIndex = 1, resolutionIndex = 1, attachment = -1; // -1 shows all four RSM buffers.
 bool shadows = true, panels = true, alternateLight = false;
 float radius = 0.35f, gain = 1.0f;
 
@@ -81,7 +81,7 @@ int main()
             {"N", "Gather samples: 16 / 64 / 128"}, {"M", "RSM resolution: 128 / 256 / 512"},
             {"[ / ]", "Decrease / increase gather radius"}, {"- / =", "Decrease / increase indirect gain"},
             {"L", "Change light direction"}, {"F", "Show / hide RSM debug panel"},
-            {"V", "Debug: depth / position / normal / flux"}});
+            {"V", "RSM overview / depth / position / normal / flux"}});
 
         Shader rsmShader(FileSystem::getSamplePath("shader/scene.vert").c_str(),
                          FileSystem::getSamplePath("shader/rsm.frag").c_str());
@@ -201,11 +201,11 @@ int main()
 
         int allocatedSize = 0, uploadedSamples = 0;
         const char *modes[] = {"DIRECT + RSM BOUNCE", "DIRECT ONLY", "INDIRECT ONLY"};
-        const char *attachments[] = {"Depth (near = white)", "World position (remapped)", "World normal (remapped)", "Reflected flux / texel area"};
+        const char *attachments[] = {"Depth", "World position", "World normal", "Reflected flux"};
         double nextTitle = 0;
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
-        // The scene shader performs the display conversion itself.
+        // The composite shader performs the display conversion itself.
         glDisable(GL_FRAMEBUFFER_SRGB);
         std::cout << "Single-bounce diffuse RSM; no secondary visibility. T compares lighting; H shows controls.\n";
 
@@ -379,20 +379,30 @@ int main()
 
             // 7. Inspect RSM records alongside the scene, then draw shared help.
             // ---------------------------------------------------------------
+            const int columns = attachment < 0 ? 2 : 1;
+            const int side = std::max(1, std::min((panelWidth - 12) / columns - 8,
+                                                  (height - 90) / columns - 32));
+            const int left = sceneWidth + (panelWidth - columns * (side + 8)) / 2 + 4;
+            // Use the same top-left coordinates for each preview and its label.
+            auto previewOrigin = [&](int i) {
+                return glm::ivec2(left + (i % columns) * (side + 8), 104 + (i / columns) * (side + 32));
+            };
             if (panels)
             {
                 for (int i = 0; i < 4; ++i)
                 {
-                    glActiveTexture(GL_TEXTURE0+i);
+                    glActiveTexture(GL_TEXTURE0 + i);
                     glBindTexture(GL_TEXTURE_2D, textures[i]);
                 }
-                const int side = std::max(1, std::min(panelWidth - 20, height - 160));
-                glViewport(sceneWidth + 10, std::max(0, height - side - 100), side, side);
                 debugShader.use();
-                debugShader.setInt("attachment", attachment);
                 debugShader.setFloat("projectedTexelArea", projectedTexelArea);
-                glBindVertexArray(emptyVAO);
-                glDrawArrays(GL_TRIANGLES, 0, 3);
+                for (int i = 0; i < columns * columns; ++i)
+                {
+                    const glm::ivec2 origin = previewOrigin(i);
+                    glViewport(origin.x, height - origin.y - side, side, side);
+                    debugShader.setInt("attachment", attachment < 0 ? i : attachment);
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                }
             }
             glViewport(0, 0, width, height);
             std::ostringstream activity;
@@ -416,8 +426,13 @@ int main()
                       std::min(0.8f, sceneWidth / 950.0f));
                 if (panels)
                 {
-                    label("RSM debug (V)", sceneWidth + 12.0f, 48);
-                    label(attachments[attachment], sceneWidth + 12.0f, 76, std::min(0.75f, panelWidth / 450.0f));
+                    label("Reflective shadow map  [V]", sceneWidth + 12.0f, 48, std::min(0.85f, panelWidth / 340.0f));
+                    for (int i = 0; i < columns * columns; ++i)
+                    {
+                        const glm::vec2 origin = previewOrigin(i);
+                        label(attachments[attachment < 0 ? i : attachment], origin.x,
+                              origin.y - 22.0f, std::min(0.78f, side / 180.0f));
+                    }
                 }
                 glDisable(GL_BLEND);
             }
@@ -482,7 +497,7 @@ void processInput(GLFWwindow *window)
     if (sample_input::pressed[GLFW_KEY_M]) resolutionIndex = (resolutionIndex + 1) % 3;
     if (sample_input::pressed[GLFW_KEY_L]) alternateLight = !alternateLight;
     if (sample_input::pressed[GLFW_KEY_F]) panels = !panels;
-    if (sample_input::pressed[GLFW_KEY_V]) attachment = (attachment + 1) % 4;
+    if (sample_input::pressed[GLFW_KEY_V]) attachment = attachment == 3 ? -1 : attachment + 1;
     if (sample_input::pressed[GLFW_KEY_LEFT_BRACKET]) radius = std::max(0.05f, radius - 0.05f);
     if (sample_input::pressed[GLFW_KEY_RIGHT_BRACKET]) radius = std::min(0.65f, radius + 0.05f);
     if (sample_input::pressed[GLFW_KEY_MINUS]) gain = std::max(0.0f, gain - 0.25f);

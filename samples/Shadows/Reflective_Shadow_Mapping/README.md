@@ -33,8 +33,25 @@ On Linux/macOS, launch `bin/Shadows/Reflective_Shadow_Mapping`.
 | [ / ] | Decrease / increase gather radius |
 | - / = | Decrease / increase indirect gain |
 | L | Switch light direction |
-| F / V | Toggle debug panel / cycle RSM buffers |
+| F / V | Toggle panel / cycle overview and individual RSM buffers |
 | H / Esc | Help / exit |
+
+## Lecture 05 walkthrough
+
+1. Inspect the four views in the default panel. The light pass writes depth
+   and three color attachments simultaneously using multiple render targets
+   (MRT). Press **V** to enlarge each view. Nearer depths appear brighter.
+   Position and normal are remapped to RGB for display. The flux preview
+   divides out projected texel area so its colors stay comparable across resolutions.
+2. Press **T** once for direct light and again for the diffuse bounce alone.
+   Look for the green tint on the right box and light in the tall box's shadow.
+   In `shader/scene.frag`, `gatherIndirect` uses the world positions to find
+   the distance and direction between a light-visible texel and the receiver.
+   Both normals must face the connecting segment for a contribution.
+3. Press **N** to compare sample counts. Sampling radius uniformly places
+   more samples per unit area near the receiver's projection. The shader
+   weights each sample by twice its normalized radius to compensate.
+   Press **L** to see how changing the light changes the available emitters.
 
 ## Rendering
 

@@ -36,7 +36,7 @@ Extends a directional shadow map with world position, normal, and reflected flux
 The camera pass gathers light-visible texels as virtual lights for one diffuse bounce.
 Procedural colored walls and neutral boxes make color bleeding and shadow fill visible.
 T compares combined, direct-only, and indirect-only lighting; Space toggles direct shadows.
-N changes gather samples, M changes RSM resolution, and F / V inspect the four RSM buffers.
+N changes gather samples, M changes RSM resolution, and V cycles the overview and individual RSM buffers.
 The sample uses core OpenGL 3.3, the shared camera/input/help modules, and no new assets.
 
 ## [Shadow Mapping](Shadow_Mapping/)

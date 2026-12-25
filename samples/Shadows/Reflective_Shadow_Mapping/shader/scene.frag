@@ -58,9 +58,8 @@ float directVisibility(vec3 uvz, vec3 n)
     return visibility / 9.0;
 }
 
-vec3 gatherIndirect(vec2 center, vec3 n)
+mat2 sampleRotation()
 {
-    vec3 sum = vec3(0.0);
     // Stratify rotation angles over 4x4 pixel groups and scramble each group.
     // The spatial filter can average these groups without diagonal hatching.
     uvec2 pixel = uvec2(gl_FragCoord.xy);
@@ -74,7 +73,13 @@ vec3 gatherIndirect(vec2 center, vec3 n)
     rank ^= word & 15u;
     float angle = 2.0 * Pi * fract((float(rank) + 0.5) / 16.0
                                + float(word & 0x00ffffffu) / 16777216.0);
-    mat2 rotation = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    return mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+}
+
+vec3 gatherIndirect(vec2 center, vec3 receiverNormal)
+{
+    vec3 sum = vec3(0.0);
+    mat2 rotation = sampleRotation();
     for (int i = 0; i < sampleCount; ++i)
     {
         vec2 uv = center + radius * rotation * diskSamples[i];
@@ -89,8 +94,11 @@ vec3 gatherIndirect(vec2 center, vec3 n)
         if (distanceSquared < 0.000001) continue;
         vec3 direction = delta * inversesqrt(distanceSquared);
         vec3 sourceNormal = texture(rsmNormal, uv).xyz;
-        float geometry = max(dot(sourceNormal, direction), 0.0)
-                       * max(dot(n, -direction), 0.0) / max(distanceSquared, 0.09);
+        // Both surfaces must face each other. The RSM cannot tell whether
+        // another object blocks the path between them (secondary visibility).
+        float emitterCosine = max(dot(sourceNormal, direction), 0.0);
+        float receiverCosine = max(dot(receiverNormal, -direction), 0.0);
+        float geometry = emitterCosine * receiverCosine / max(distanceSquared, 0.09);
         // Lambertian emitter: intensity = reflected flux / pi.
         // Radius is sampled uniformly rather than uniformly in disk area.
         // The inverse-density factor 2*r preserves power while favoring nearby lights.
