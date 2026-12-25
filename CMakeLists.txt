@@ -71,6 +71,7 @@ set(Lighting
     Normal_Mapping
     Parallax_Mapping
     SSAO
+    HBAO
 )
 
 set(Model
