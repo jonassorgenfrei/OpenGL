@@ -71,6 +71,7 @@ set(Lighting
     Normal_Mapping
     Parallax_Mapping
     SSAO
+    Virtual_Point_Lights
 )
 
 set(Model

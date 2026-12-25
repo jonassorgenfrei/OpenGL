@@ -120,3 +120,11 @@ I cycles to the OGLDev variants; L uses shared lighting for comparison.
 F toggles the OGLDev correction for flat-surface self-occlusion.
 The live panel shows current values, and F2 toggles fullscreen in the resizable window.
 See [controls and references](SSAO/README.md).
+
+## [Virtual Point Lights](Virtual_Point_Lights/)
+
+Demonstrates one diffuse bounce with Instant Radiosity in a room with colored walls.
+Particles traced from the point source create virtual lights at their first surface hits.
+Each light emits into a hemisphere and uses its own depth cubemap for visibility.
+Press T to compare combined, direct and indirect lighting, Space to toggle VPL shadows,
+and L to display the light positions. See the [walkthrough](Virtual_Point_Lights/README.md).
