@@ -24,19 +24,29 @@ The window title identifies the current HDRI and background mode; H shows the co
 
 ## [Spherical Harmonics](Spherical_Harmonics/)
 
-How much of the workshop panorama can nine RGB coefficients describe?
-Press 0 to see the original HDRI and look for the bright windows near the center.
-Press 1 to see the average radiance over the sphere, then 2 to see the dominant light direction.
-Press 3 to add the quadratic terms and compare the shape of the bright region with the original.
-The overlay shows the current level and coefficient count. H shows the controls.
+Press 0 to see the original HDRI and 1 through 9 to reconstruct it with that many bands.
+Watch the skylights in the loft and their reflection on the sphere as you add bands.
+Hold Left or Right to rotate the dome. R resets the angle, S hides or shows the sphere,
+N cycles through the loft, chapel and workshop, and H shows the controls.
 
-Level N uses the first N bands, starting at degree l = 0. Each degree adds 2l + 1 terms,
-so levels 1, 2 and 3 use 1, 4 and 9 RGB coefficients respectively.
-At startup the CPU weights each texel by its solid angle and projects its linear RGB value
-onto the real spherical harmonics. The fragment shader reconstructs radiance in each direction.
-With so few bands, sharp highlights can cause ringing. Dark patches appear where the sum
-falls below zero and is clamped for display. Diffuse irradiance varies more smoothly than
-the radiance shown here, which makes it especially suited to low-order spherical harmonics.
+The CPU projects linear red, green and blue radiance separately onto the real spherical
+harmonics. Each texel contributes in proportion to the solid angle it covers.
+Band l adds 2l + 1 orders, so N bands (l = 0 through N - 1) need N squared RGB coefficients.
+The overlay compares packed RGB32F coefficients (12 bytes each) with the RGB16F base image
+(6 bytes per texel). It excludes mipmaps, temporary buffers and driver padding.
+
+| Bands | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RGB coefficients | 1 | 4 | 9 | 16 | 25 | 36 | 49 | 64 | 81 |
+| Bytes | 12 | 48 | 108 | 192 | 300 | 432 | 588 | 768 | 972 |
+
+The fragment shader evaluates radiance along the reflection vector. For diffuse lighting
+it evaluates the same sum along the surface normal with a cosine convolution weight per band.
+At level 0 a separate pass integrates a downsampled HDRI for the diffuse reference.
+Try W to disable smoothing and compare levels 3 and 9. The diffuse lighting changes less
+than the reflection because cosine weighting suppresses high frequencies.
+Bright windows can cause ringing in the raw sum. Smoothing tapers the higher bands
+to reduce those rings at the cost of some detail.
 
 ## [Specular IBL](Specular_IBL/)
 

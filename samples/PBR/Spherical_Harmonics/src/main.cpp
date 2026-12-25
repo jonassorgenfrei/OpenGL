@@ -1,7 +1,7 @@
 /*
  *  Spherical Harmonics
  *
- *  How much of an HDR environment can we describe with just nine RGB values?
+ *  Compare the detail needed for a reflection with that needed for diffuse lighting.
  */
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
@@ -19,20 +19,25 @@
 #include <cmath>
 #include <iostream>
 
-void processInput(GLFWwindow* window);
+void processInput(GLFWwindow* window, float deltaTime);
 void projectEnvironment(const float* data, int width, int height, Shader& shader);
 
 // settings
 const unsigned int SCR_WIDTH = 1280;
 const unsigned int SCR_HEIGHT = 640;
-
-int level = 0;
-const char* levelNames[] = {
-	"Level 0  |  Original HDRI",
-	"Level 1  |  l = 0  |  1 RGB coefficient",
-	"Level 2  |  l = 0, 1  |  4 RGB coefficients",
-	"Level 3  |  l = 0, 1, 2  |  9 RGB coefficients"
+const int BANDS = 9;
+const char* hdrNames[] = {"Empty workshop", "Newport loft", "Thatch chapel"};
+const char* hdrPaths[] = {
+	"content/images/empty_workshop_2k.hdr",
+	"content/images/newport_loft.hdr",
+	"content/images/thatch_chapel_2k.hdr"
 };
+
+int hdrImage = 1;
+int level = 0;
+float rotation = 0.0f;
+bool showSphere = true;
+bool smoothBands = true;
 
 int main()
 {
@@ -41,56 +46,100 @@ int main()
 	if (!window)
 		return -1;
 
-	// Load linear radiance. After flipping, the first row lies near the south pole.
-	// ----------------------------------------------------------------------
-	const std::string path = FileSystem::getPath("content/images/empty_workshop_2k.hdr");
-	stbi_set_flip_vertically_on_load(true);
-	int width, height, nrComponents;
-	float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 3);
-	if (!data)
-	{
-		std::cerr << "Failed to load HDR image: " << path << std::endl;
-		glfwTerminate();
-		return -1;
-	}
-
-	unsigned int hdrTexture;
-	glGenTextures(1, &hdrTexture);
-	glBindTexture(GL_TEXTURE_2D, hdrTexture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-	// Project once. Changing the level only changes how many terms the shader adds.
 	Shader shader(FileSystem::getSamplePath("shader/environment.vert").c_str(),
 	              FileSystem::getSamplePath("shader/environment.frag").c_str());
+	Shader irradianceShader(FileSystem::getSamplePath("shader/environment.vert").c_str(),
+	                        FileSystem::getSamplePath("shader/irradiance.frag").c_str());
 	shader.use();
 	shader.setInt("environmentMap", 0);
-	projectEnvironment(data, width, height, shader);
-	stbi_image_free(data);
+	shader.setInt("diffuseMap", 1);
+	irradianceShader.use();
+	irradianceShader.setInt("environmentMap", 0);
+
+	// The vertex shader generates the screen quad from gl_VertexID.
+	unsigned int quadVAO;
+	glGenVertexArrays(1, &quadVAO);
+	glBindVertexArray(quadVAO);
+
+	// Texture 0 stores the original HDRI. Texture 1 holds the diffuse reference
+	// for level 0, computed independently of the spherical harmonics.
+	unsigned int textures[2];
+	glGenTextures(2, textures);
+	for (int i = 0; i < 2; ++i)
+	{
+		glActiveTexture(GL_TEXTURE0 + i);
+		glBindTexture(GL_TEXTURE_2D, textures[i]);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	}
+
+	const int diffuseWidth = 128, diffuseHeight = 64;
+	glBindTexture(GL_TEXTURE_2D, textures[1]);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, diffuseWidth, diffuseHeight, 0, GL_RGB, GL_FLOAT, nullptr);
+	unsigned int captureFBO;
+	glGenFramebuffers(1, &captureFBO);
+	glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[1], 0);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 	sample_help::initialize(window, {
 		{"Esc", "Exit sample"},
 		{"F2", "Switch to fullscreen"},
 		{"0", "Original HDRI"},
-		{"1", "Average radiance"},
-		{"2", "Add linear terms"},
-		{"3", "Add quadratic terms"}
+		{"1 - 9", "Select number of SH bands"},
+		{"Left / Right", "Rotate environment"},
+		{"R", "Reset rotation"},
+		{"N", "Next HDRI"},
+		{"W", "Toggle SH smoothing"},
+		{"S", "Show / hide sphere"}
 	});
 
-	// The vertex shader generates the screen quad from gl_VertexID.
-	unsigned int quadVAO;
-	glGenVertexArrays(1, &quadVAO);
+	stbi_set_flip_vertically_on_load(true);
+	int loadedImage = -1;
+	int width = 0, height = 0, nrComponents;
+	float lastFrame = glfwGetTime();
 
 	// render loop
 	// -----------
 	while (!glfwWindowShouldClose(window))
 	{
-		processInput(window);
+		float currentFrame = glfwGetTime();
+		processInput(window, currentFrame - lastFrame);
+		lastFrame = currentFrame;
 
-		// Keep the full 2:1 panorama visible when the window changes size.
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, textures[0]);
+		glBindVertexArray(quadVAO);
+
+		// Project once per HDRI. Rotation and band changes reuse the same coefficients.
+		if (hdrImage != loadedImage)
+		{
+			const std::string path = FileSystem::getPath(hdrPaths[hdrImage]);
+			float* data = stbi_loadf(path.c_str(), &width, &height, &nrComponents, 3);
+			if (!data)
+			{
+				std::cerr << "Failed to load HDR image: " << path << std::endl;
+				break;
+			}
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0, GL_RGB, GL_FLOAT, data);
+			glGenerateMipmap(GL_TEXTURE_2D);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+			shader.use();
+			projectEnvironment(data, width, height, shader);
+			stbi_image_free(data);
+
+			glBindFramebuffer(GL_FRAMEBUFFER, captureFBO);
+			glViewport(0, 0, diffuseWidth, diffuseHeight);
+			irradianceShader.use();
+			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+			glBindFramebuffer(GL_FRAMEBUFFER, 0);
+			loadedImage = hdrImage;
+			lastFrame = glfwGetTime();
+		}
+
+		// Preserve the 2:1 panorama and the circular silhouette of the sphere.
 		int w, h;
 		glfwGetFramebufferSize(window, &w, &h);
 		int mapHeight = std::min(h, w / 2);
@@ -100,71 +149,108 @@ int main()
 
 		shader.use();
 		shader.setInt("level", level);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, hdrTexture);
-		glBindVertexArray(quadVAO);
+		shader.setFloat("rotation", glm::radians(rotation));
+		shader.setBool("showSphere", showSphere);
+		shader.setBool("smoothBands", smoothBands);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, textures[1]);
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
-		sample_help::render(0, {levelNames[level]});
+		// Compare just the data needed to represent the radiance. RGB16F uses
+		// 6 bytes per texel and a packed RGB float coefficient uses 12 bytes.
+		int count = level * level;
+		std::string selection = "Level " + std::to_string(level);
+		if (level == 0)
+			selection += "  |  Original HDRI";
+		else
+			selection += "  |  " + std::to_string(count) + (count == 1 ? " RGB coefficient" : " RGB coefficients")
+			           + "  |  " + std::to_string(count * 3 * sizeof(float)) + " B (RGB32F)"
+			           + (smoothBands ? "  |  Smoothed" : "  |  Raw");
+		sample_help::render(0, {
+			selection + "  |  Dome " + std::to_string(int(rotation)) + " deg",
+			std::string(hdrNames[hdrImage]) + "  |  " + std::to_string(width) + " x " + std::to_string(height)
+				+ "  |  " + std::to_string(width * height * 6 / 1024) + " KiB (RGB16F base image)"
+		});
 		glfwSwapBuffers(window);
 		glfwPollEvents();
 	}
 
 	glDeleteVertexArrays(1, &quadVAO);
-	glDeleteTextures(1, &hdrTexture);
+	glDeleteTextures(2, textures);
+	glDeleteFramebuffers(1, &captureFBO);
 	sample_help::shutdown();
 	glfwTerminate();
-	return 0;
+	return loadedImage == hdrImage ? 0 : -1;
 }
 
-// Project the HDRI onto the first three bands of real spherical harmonics.
-// -----------------------------------------------------------------------
+// Project each color channel onto the real spherical harmonics.
+// --------------------------------------------------------------
 void projectEnvironment(const float* data, int width, int height, Shader& shader)
 {
-	// Each band l contributes 2l + 1 orders m. Store them in order of increasing m.
-	// We accumulate millions of signed contributions, so use double precision here.
-	glm::dvec3 coefficients[9] = {};
+	glm::dvec3 coefficients[BANDS * BANDS] = {};
 	const double dPhi = glm::two_pi<double>() / width;
 	const double dTheta = glm::pi<double>() / height;
 
 	for (int row = 0; row < height; ++row)
 	{
-		// Equal areas in the panorama do not cover equal areas on the sphere.
-		// Near the poles a row wraps around a much smaller circle.
+		// After flipping, the first row is near the south pole. Rows near either
+		// pole cover less solid angle than rows near the equator.
 		double theta = glm::pi<double>() - (row + 0.5) * dTheta;
+		double z = std::cos(theta);
 		double radius = std::sin(theta);
 		double solidAngle = radius * dTheta * dPhi;
 
+		// The basis separates into longitude and latitude. First sum each
+		// longitude mode over the row. This avoids evaluating 81 terms per pixel.
+		glm::dvec3 cosine[BANDS] = {}, sine[BANDS] = {};
 		for (int col = 0; col < width; ++col)
 		{
-			// Evaluate at the texel center, using +Z as the polar axis.
 			double phi = (col + 0.5) * dPhi - glm::pi<double>();
-			double x = radius * std::cos(phi);
-			double y = radius * std::sin(phi);
-			double z = std::cos(theta);
-
-			// Real, orthonormal Y_lm written as polynomials of a unit direction.
-			// Use exactly the same order and signs for reconstruction in environment.frag.
-			double basis[9] = {
-				0.282095,
-				0.488603 * y, 0.488603 * z, 0.488603 * x,
-				1.092548 * x * y, 1.092548 * y * z, 0.315392 * (3.0 * z * z - 1.0),
-				1.092548 * x * z, 0.546274 * (x * x - y * y)
-			};
-
-			// c_lm = integral of radiance * Y_lm over the sphere, one sum per color.
 			const float* pixel = data + 3 * (row * width + col);
-			glm::dvec3 radiance(pixel[0], pixel[1], pixel[2]);
-			for (int i = 0; i < 9; ++i)
-				coefficients[i] += radiance * basis[i] * solidAngle;
+			glm::dvec3 light = glm::dvec3(pixel[0], pixel[1], pixel[2]) * solidAngle;
+			cosine[0] += light;
+			for (int m = 1; m < BANDS; ++m)
+			{
+				cosine[m] += light * std::cos(m * phi);
+				sine[m] += light * std::sin(m * phi);
+			}
+		}
+
+		// Normalized associated Legendre functions, starting at Y_00.
+		// For each order m, start on the diagonal l = m, then increase l.
+		// The real sine/cosine pair needs sqrt(2) for nonzero orders.
+		double diagonal = 1.0 / std::sqrt(4.0 * glm::pi<double>());
+		for (int m = 0; m < BANDS; ++m)
+		{
+			if (m > 0)
+				diagonal *= radius * std::sqrt((2.0 * m + 1.0) / (2.0 * m));
+
+			double previous = 0.0, current = diagonal;
+			for (int l = m; l < BANDS; ++l)
+			{
+				// Degree l occupies indices l*l through (l+1)^2 - 1.
+				int center = l * (l + 1);
+				double weight = m == 0 ? current : std::sqrt(2.0) * current;
+				coefficients[center + m] += cosine[m] * weight;
+				if (m > 0)
+					coefficients[center - m] += sine[m] * weight;
+
+				// Three-term recurrence for degree l+1. The previous term
+				// vanishes at l = m, leaving just the linear factor in z.
+				double a = std::sqrt((4.0 * (l + 1) * (l + 1) - 1.0) / ((l + 1) * (l + 1) - m * m));
+				double b = l == m ? 0.0 : std::sqrt((l * l - m * m) / (4.0 * l * l - 1.0));
+				double next = a * (z * current - b * previous);
+				previous = current;
+				current = next;
+			}
 		}
 	}
 
-	for (int i = 0; i < 9; ++i)
+	for (int i = 0; i < BANDS * BANDS; ++i)
 		shader.setVec3("coefficients[" + std::to_string(i) + "]", glm::vec3(coefficients[i]));
 }
 
-void processInput(GLFWwindow* window)
+void processInput(GLFWwindow* window, float deltaTime)
 {
 	if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, true);
@@ -175,7 +261,29 @@ void processInput(GLFWwindow* window)
 		glfwSetWindowMonitor(window, glfwGetPrimaryMonitor(), 0, 0, mode->width, mode->height, mode->refreshRate);
 	}
 
-	for (int i = 0; i <= 3; ++i)
+	for (int i = 0; i <= BANDS; ++i)
 		if (glfwGetKey(window, GLFW_KEY_0 + i) == GLFW_PRESS)
 			level = i;
+
+	if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+		rotation -= 60.0f * deltaTime;
+	if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+		rotation += 60.0f * deltaTime;
+	rotation = glm::mod(rotation, 360.0f);
+	if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS)
+		rotation = 0.0f;
+
+	static bool nextPressed = false, spherePressed = false, windowPressed = false;
+	bool next = glfwGetKey(window, GLFW_KEY_N) == GLFW_PRESS;
+	bool windowKey = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
+	bool sphere = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
+	if (next && !nextPressed)
+		hdrImage = (hdrImage + 1) % 3;
+	if (sphere && !spherePressed)
+		showSphere = !showSphere;
+	if (windowKey && !windowPressed)
+		smoothBands = !smoothBands;
+	windowPressed = windowKey;
+	nextPressed = next;
+	spherePressed = sphere;
 }
