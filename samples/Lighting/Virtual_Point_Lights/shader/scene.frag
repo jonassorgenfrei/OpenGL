@@ -20,6 +20,8 @@ uniform float farPlane;
 uniform vec3 baseColor;
 uniform int mode;
 uniform bool vplShadows;
+uniform bool softenVPLs;
+uniform float vplRadius;
 uniform bool marker;
 
 vec3 irradiance(int i, vec3 N)
@@ -44,8 +46,13 @@ vec3 irradiance(int i, vec3 N)
         if (distanceToLight - bias > closest) return vec3(0.0);
     }
 
-    // A finite minimum radius limits bright spots near individual VPLs.
-    return lights[i].intensity * receiver * emitter / max(distanceSquared, 0.16);
+    // Keep the original 0.4-unit distance clamp for the primary light
+    // and the comparison view. Adding r^2 removes the sharp transition
+    // at the clamp and reduces peaks near individual VPLs.
+    float denominator = max(distanceSquared, 0.16);
+    if (i != 0 && softenVPLs)
+        denominator = distanceSquared + vplRadius * vplRadius;
+    return lights[i].intensity * receiver * emitter / denominator;
 }
 
 void main()

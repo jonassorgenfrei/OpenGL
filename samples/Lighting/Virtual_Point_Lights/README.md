@@ -9,11 +9,14 @@ chapter 5, *Globale Beleuchtungsphaenomene*.
 1. Press **T** for direct light only. The blocks cast dark shadows on the floor.
 2. Press **T** again to isolate the first bounce. Look near the red and green
    walls for light that picked up the color of the reflecting surface.
-3. Press **L** to see where the particles landed. The white light suspended
+3. Press **A** to compare the original clamped falloff with softened VPLs.
+   Look at the bright patches near the corners. In softened mode, **Q** and
+   **E** decrease and increase the radius by 0.1 (range 0.4 to 2.0).
+4. Press **L** to see where the particles landed. The white light suspended
    near the ceiling is the primary source.
-4. Toggle **Space** and watch the floor beside the blocks. Without VPL shadows,
+5. Toggle **Space** and watch the floor beside the blocks. Without VPL shadows,
    reflected light can travel through a block. The primary shadow stays enabled.
-5. Press **T** once more to return to the combined view.
+6. Press **T** once more to return to the combined view.
 
 Use **Alt + left/middle/right drag** to rotate, pan or dolly, the wheel to zoom,
 **R** to reset the camera, **H** for help and **Esc** to exit.
@@ -31,7 +34,10 @@ Use **Alt + left/middle/right drag** to rotate, pan or dolly, the wheel to zoom,
   A depth comparison tests visibility before the contributions are added.
 
 Each light needs six shadow layers. On GPUs with fewer layers the sample
-reduces the ray count and divides the same power among those rays. A minimum
-distance of 0.4 scene units in the inverse-square term limits bright spots.
+reduces the ray count and divides the same power among those rays.
+The primary light and original VPLs use `1 / max(d^2, 0.16)`. Softened VPLs
+use `1 / (d^2 + r^2)` with a default radius of 0.8 scene units. A larger
+radius reduces nearby peaks and dims the bounce. The shadow maps and the
+positions of the lights stay fixed.
 The shadow pass relies on closed boxes and stores their back faces to reduce
 self-shadowing. The example stops after one diffuse bounce.

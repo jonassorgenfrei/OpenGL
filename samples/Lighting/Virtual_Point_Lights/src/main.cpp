@@ -49,6 +49,8 @@ double lastMouseX = 0, lastMouseY = 0;
 int activeMouseButton = -1;
 int mode = 0;
 bool vplShadows = true, showLights = false;
+bool softenVPLs = true;
+int radiusTenths = 8; // Integer steps keep the displayed and shader values in sync.
 GLuint cubeVAO = 0, cubeVBO = 0;
 std::vector<Box> sceneObjects;
 
@@ -90,6 +92,8 @@ int main()
             {"Mouse wheel", "Zoom camera"}, {"R", "Reset camera"},
             {"T", "Combined / direct only / indirect only"},
             {"Space", "Toggle shadows from virtual lights"},
+            {"A", "Toggle softened / original VPL falloff"},
+            {"Q / E", "Decrease / increase softening radius"},
             {"L", "Show / hide light positions"}});
 
         // Build and configure the shaders.
@@ -233,6 +237,8 @@ int main()
             sceneShader.setMat4("view", camera.GetViewMatrix());
             sceneShader.setInt("mode", mode);
             sceneShader.setBool("vplShadows", vplShadows);
+            sceneShader.setBool("softenVPLs", softenVPLs);
+            sceneShader.setFloat("vplRadius", radiusTenths / 10.0f);
             sceneShader.setBool("marker", false);
             renderScene(sceneShader);
 
@@ -252,6 +258,9 @@ int main()
             sample_help::render(0, {
                 std::string("T: ") + modes[mode],
                 std::to_string(lights.size() - 1) + " VPLs from " + std::to_string(particleCount) + " particles",
+                softenVPLs ? "A: Softened VPLs   Q/E: Radius " + std::to_string(radiusTenths / 10)
+                              + "." + std::to_string(radiusTenths % 10)
+                           : "A: Original VPLs (clamped inverse square)",
                 std::string("Space: VPL shadows ") + (vplShadows ? "on" : "off")
             });
             glEnable(GL_DEPTH_TEST);
@@ -294,6 +303,12 @@ void processInput(GLFWwindow *window)
     if (sample_input::pressed[GLFW_KEY_T]) mode = (mode + 1) % 3;
     if (sample_input::pressed[GLFW_KEY_SPACE]) vplShadows = !vplShadows;
     if (sample_input::pressed[GLFW_KEY_L]) showLights = !showLights;
+    if (sample_input::pressed[GLFW_KEY_A]) softenVPLs = !softenVPLs;
+    if (softenVPLs)
+    {
+        if (sample_input::pressed[GLFW_KEY_Q]) radiusTenths = std::max(4, radiusTenths - 1);
+        if (sample_input::pressed[GLFW_KEY_E]) radiusTenths = std::min(20, radiusTenths + 1);
+    }
 }
 
 void mouse_callback(GLFWwindow *window, double x, double y)
