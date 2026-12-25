@@ -77,6 +77,15 @@ Normals, light position, and eye position are passed to the shader for each obje
 A separate light marker helps relate the color transition to the illumination direction.
 Camera movement allows the highlight and warm-to-cool transition to be inspected from different angles.
 
+## [Cel Shading](Cel_Shading/)
+
+Demonstrates cel shading (also called toon shading) on the Stanford bunny.
+A one-dimensional lookup texture maps diffuse lighting to four discrete colors.
+A second pass expands the mesh along its normals and draws only the back faces in black.
+Toggle the color bands and outline independently to compare their contributions.
+
+See [controls and references](Cel_Shading/README.md).
+
 ## [HDR](HDR/)
 
 Renders a brightly lit scene into a floating-point framebuffer before displaying it.
