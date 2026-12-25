@@ -16,6 +16,7 @@
 #include "modules/shader_m.h"
 #include "modules/window.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -25,7 +26,7 @@
 
 namespace
 {
-constexpr int ParticleCount = 48;
+constexpr int MaxParticles = 192;
 constexpr int ShadowSize = 256;
 constexpr float FarPlane = 20.0f;
 
@@ -36,7 +37,10 @@ struct Box
 
 struct Light
 {
-    glm::vec3 position, normal, intensity;
+    // Each vec3 starts on a 16-byte boundary in the shader's std140 block.
+    alignas(16) glm::vec3 position;
+    alignas(16) glm::vec3 normal;
+    alignas(16) glm::vec3 intensity;
 };
 
 const Camera initialCamera({0, 3, 10}, {0, 1, 0}, -90, -3);
@@ -51,7 +55,7 @@ std::vector<Box> sceneObjects;
 void processInput(GLFWwindow *window);
 void mouse_callback(GLFWwindow *window, double x, double y);
 void scroll_callback(GLFWwindow *, double, double y);
-std::vector<Light> createLights();
+std::vector<Light> createLights(int particleCount);
 void renderScene(const Shader &shader);
 void require(bool condition, const char *message);
 } // namespace
@@ -141,8 +145,13 @@ int main()
 
         // 1. Precompute one bounce and store one depth cubemap per light.
         // -------------------------------------------------------------
-        const auto lights = createLights();
-        std::cout << lights.size()-1 << " virtual point lights from " << ParticleCount << " particles\n";
+        // Each cubemap occupies six layers. Reserve one for the primary
+        // source and reduce the particle budget on smaller GPUs.
+        GLint maxLayers = 0;
+        glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &maxLayers);
+        const int particleCount = std::min(MaxParticles, maxLayers / 6 - 1);
+        const auto lights = createLights(particleCount);
+        std::cout << lights.size()-1 << " virtual point lights from " << particleCount << " particles\n";
         GLuint shadowMaps, depthFBO;
         glGenTextures(1, &shadowMaps);
         glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, shadowMaps);
@@ -192,13 +201,17 @@ int main()
         sceneShader.setInt("shadowMaps", 0);
         sceneShader.setFloat("farPlane", FarPlane);
         sceneShader.setInt("lightCount", static_cast<int>(lights.size()));
-        for (size_t i = 0; i < lights.size(); ++i)
-        {
-            const std::string name = "lights[" + std::to_string(i) + "].";
-            sceneShader.setVec3(name + "position", lights[i].position);
-            sceneShader.setVec3(name + "normal", lights[i].normal);
-            sceneShader.setVec3(name + "intensity", lights[i].intensity);
-        }
+
+        // A uniform buffer keeps the larger set out of the default fragment
+        // uniforms. Allocate the whole block, then upload only the actual hits.
+        static_assert(sizeof(Light) == 48, "Light must match the std140 layout");
+        GLuint lightBuffer;
+        glGenBuffers(1, &lightBuffer);
+        glBindBuffer(GL_UNIFORM_BUFFER, lightBuffer);
+        glBufferData(GL_UNIFORM_BUFFER, (MaxParticles + 1) * sizeof(Light), nullptr, GL_STATIC_DRAW);
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, lights.size() * sizeof(Light), lights.data());
+        glUniformBlockBinding(sceneShader.ID, glGetUniformBlockIndex(sceneShader.ID, "LightBlock"), 0);
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, lightBuffer);
 
         // 3. Only the camera changes. Reuse all shadow maps every frame.
         // --------------------------------------------------------------
@@ -238,13 +251,14 @@ int main()
             const char *modes[] = {"Combined", "Direct only", "Indirect only"};
             sample_help::render(0, {
                 std::string("T: ") + modes[mode],
-                std::to_string(lights.size() - 1) + " VPLs from " + std::to_string(ParticleCount) + " particles",
+                std::to_string(lights.size() - 1) + " VPLs from " + std::to_string(particleCount) + " particles",
                 std::string("Space: VPL shadows ") + (vplShadows ? "on" : "off")
             });
             glEnable(GL_DEPTH_TEST);
             glfwSwapBuffers(window);
         }
 
+        glDeleteBuffers(1, &lightBuffer);
         glDeleteTextures(1, &shadowMaps);
         glDeleteFramebuffers(1, &depthFBO);
         glDeleteVertexArrays(1, &cubeVAO);
@@ -321,7 +335,7 @@ void mouse_callback(GLFWwindow *window, double x, double y)
 }
 void scroll_callback(GLFWwindow *, double, double y) { camera.ProcessMouseScroll(static_cast<float>(y)); }
 
-std::vector<Light> createLights()
+std::vector<Light> createLights(int particleCount)
 {
     const glm::vec3 source(0, 4.1f, 0.5f);
     const glm::vec3 intensity(14.0f);
@@ -329,9 +343,9 @@ std::vector<Light> createLights()
 
     // A Fibonacci sphere spreads equal-power particles in all directions.
     // Uniform height gives equal-area bands; the golden angle staggers them.
-    for (int i = 0; i < ParticleCount; ++i)
+    for (int i = 0; i < particleCount; ++i)
     {
-        const float y = 1.0f - 2.0f * (i + 0.5f) / ParticleCount;
+        const float y = 1.0f - 2.0f * (i + 0.5f) / particleCount;
         const float radius = std::sqrt(1.0f - y*y);
         const float angle = i * 2.39996323f;
         const glm::vec3 ray(radius * std::cos(angle), y, radius * std::sin(angle));
@@ -367,7 +381,7 @@ std::vector<Light> createLights()
         // times that power with a cosine distribution normalized by pi.
         // Hit density already accounts for incidence angle and distance.
         const glm::vec3 hit = source + nearest * ray;
-        lights.push_back({hit + 0.02f * normal, normal, albedo * intensity * (4.0f / ParticleCount)});
+        lights.push_back({hit + 0.02f * normal, normal, albedo * intensity * (4.0f / particleCount)});
     }
     return lights;
 }

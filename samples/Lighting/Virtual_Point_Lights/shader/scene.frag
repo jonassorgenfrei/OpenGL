@@ -10,7 +10,10 @@ struct Light
     vec3 intensity;
 };
 
-uniform Light lights[49]; // Primary source plus at most one hit per particle.
+layout (std140) uniform LightBlock
+{
+    Light lights[193]; // Primary source plus up to 192 first hits.
+};
 uniform int lightCount;
 uniform samplerCubeArray shadowMaps;
 uniform float farPlane;

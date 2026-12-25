@@ -20,7 +20,7 @@ Use **Alt + left/middle/right drag** to rotate, pan or dolly, the wheel to zoom,
 
 ## How it works
 
-- In `src/main.cpp`, `createLights()` traces 48 equal-power rays from the source.
+- In `src/main.cpp`, `createLights()` traces up to 192 equal-power rays from the source.
   Each first hit stores a position, the surface normal and the reflected intensity.
   Rays that leave through the opening carry their power out of the room.
 - The depth pass renders six faces per light into a cubemap array. Each texel
@@ -30,7 +30,8 @@ Use **Alt + left/middle/right drag** to rotate, pan or dolly, the wheel to zoom,
   hemisphere. The receiver cosine accounts for the orientation of the lit surface.
   A depth comparison tests visibility before the contributions are added.
 
-This small particle set makes individual contributions visible. A minimum
+Each light needs six shadow layers. On GPUs with fewer layers the sample
+reduces the ray count and divides the same power among those rays. A minimum
 distance of 0.4 scene units in the inverse-square term limits bright spots.
 The shadow pass relies on closed boxes and stores their back faces to reduce
 self-shadowing. The example stops after one diffuse bounce.
