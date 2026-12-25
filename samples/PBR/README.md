@@ -35,7 +35,10 @@ The CPU projects linear red, green and blue radiance separately onto the real sp
 harmonics. Each texel contributes in proportion to the solid angle it covers.
 Band l adds 2l + 1 orders, so N bands (l = 0 through N - 1) need N squared RGB coefficients.
 The overlay compares packed RGB32F coefficients (12 bytes each) with the RGB16F base image
-(6 bytes per texel). It excludes mipmaps, temporary buffers and driver padding.
+(6 bytes per texel). The storage ratio divides the original image size by the selected size.
+Level 0 saves 0%. Nine bands reduce the loft from 7,680,000 bytes to 972 bytes,
+a ratio of about 7,901:1 (99.9873% saved). These figures exclude mipmaps,
+temporary buffers and driver padding.
 
 | Bands | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

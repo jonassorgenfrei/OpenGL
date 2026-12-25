@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 
 void processInput(GLFWwindow* window, float deltaTime);
@@ -162,18 +163,27 @@ int main()
 		// Compare just the data needed to represent the radiance. RGB16F uses
 		// 6 bytes per texel and a packed RGB float coefficient uses 12 bytes.
 		int count = level * level;
+		const int imageBytes = width * height * 6;
+		const int selectedBytes = level == 0 ? imageBytes : count * 3 * sizeof(float);
+		// Level 0 is the reference (1:1). Keep enough decimals to distinguish
+		// even a single RGB coefficient from a 100% saving.
+		const double ratio = double(imageBytes) / selectedBytes;
+		char storage[96];
+		std::snprintf(storage, sizeof(storage), "Storage ratio (original / selected)  %.0f:1  |  %.4f%% saved",
+		              ratio, 100.0 * (1.0 - 1.0 / ratio));
 		std::string selection = "Level " + std::to_string(level);
 		if (level == 0)
 			selection += "  |  Original HDRI";
 		else
 			selection += "  |  " + std::to_string(count) + (count == 1 ? " RGB coefficient" : " RGB coefficients")
-			           + "  |  " + std::to_string(count * 3 * sizeof(float)) + " B (RGB32F)"
+			           + "  |  " + std::to_string(selectedBytes) + " B (RGB32F)"
 			           + (smoothBands ? "  |  Smoothed" : "  |  Raw");
 		sample_help::render(0, {
 			selection + "  |  Dome " + std::to_string(int(rotation)) + " deg",
 			std::string(hdrNames[hdrImage]) + "  |  " + std::to_string(width) + " x " + std::to_string(height)
-				+ "  |  " + std::to_string(width * height * 6 / 1024) + " KiB (RGB16F base image)"
-				+ (showSphere ? (mirror ? "  |  M: Mirror" : "  |  M: Rough") : "  |  Sphere hidden")
+				+ "  |  " + std::to_string(imageBytes / 1024) + " KiB (RGB16F base image)"
+				+ (showSphere ? (mirror ? "  |  M: Mirror" : "  |  M: Rough") : "  |  Sphere hidden"),
+			storage
 		});
 		glfwSwapBuffers(window);
 		glfwPollEvents();
