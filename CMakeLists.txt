@@ -67,6 +67,7 @@ set(Lighting
     Gamma_Correction
     Gooch_Model
     HDR
+    Irradiance_Volume
     Lights
     Normal_Mapping
     Parallax_Mapping

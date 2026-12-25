@@ -86,6 +86,15 @@ The scene contains a textured tunnel with lights of different intensities.
 Press Space to toggle HDR tone mapping and Q or E to adjust exposure.
 The example shows why storing scene lighting and presenting an image are separate steps.
 
+## [Irradiance Volume](Irradiance_Volume/)
+
+Moves a white sphere through a static 5 x 5 x 5 grid of light probes.
+At startup, each probe projects the light from fixed panels onto spherical harmonics.
+The colored walls approximate bounced light. The moving sphere receives light without changing the bake.
+Press P to display the probes and I to compare trilinear interpolation with the nearest probe.
+Press Space to pause, then 1, 2 or 3 to compare reconstruction with 1, 4 or 9 RGB coefficients.
+With one coefficient the lighting at a probe is independent of the surface normal.
+
 ## [Lights](Lights/)
 
 Combines several light types in a scene of textured cubes.
