@@ -36,6 +36,7 @@ set(Advanced_OpenGL
     Mesh_Shader
     Occlusion_Query
     Order_Independent_Transparency_Depth_Peeling
+    Order_Independent_Transparency_Dual_Depth_Peeling
     Order_Independent_Transparency_Weighted_Blended
     Stencil_Silhouette
     Tessellation
