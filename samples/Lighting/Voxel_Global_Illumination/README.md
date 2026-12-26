@@ -63,6 +63,5 @@ can cause light leaks, blurred reflections and loss of contact detail.
 
 ## References
 
-- [Issue #37 and implementation links](https://github.com/jonassorgenfrei/OpenGL/issues/37)
 - Andrew Pham, [Voxel Cone Tracing](https://andrew-pham.blog/2019/07/29/voxel-cone-tracing/)
 - Crassin et al., [Interactive Indirect Illumination Using Voxel Cone Tracing](https://research.nvidia.com/publication/2011-09_interactive-indirect-illumination-using-voxel-cone-tracing)
