@@ -68,6 +68,7 @@ set(Lighting
     Gooch_Model
     Cel_Shading
     HDR
+    Irradiance_Volume
     Lights
     Normal_Mapping
     Parallax_Mapping
