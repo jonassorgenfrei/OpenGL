@@ -40,8 +40,6 @@ white floor. **V**, **F**, and **N** expose the volume and its filtered mips.
 
 ## Rendering
 
-The three passes follow lecture 05, *Strahlen-basierte Beleuchtung*.
-
 1. **Voxel Opacity Model** — `voxelize.comp` tests each cell against the room's
    boxes and records opacity, albedo, the closest surface point and emission.
    Press **Space** to move a box and rebuild the grid. Moving the camera reuses it.
