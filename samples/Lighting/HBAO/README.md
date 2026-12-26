@@ -23,7 +23,7 @@ The live panel shows the current settings. **H** opens keyboard help.
 | H | Show keyboard help |
 | Esc | Exit |
 
-## Lecture examples
+## Workflow
 
 Press **D** and turn off blur with **B**. White pixels receive all ambient light.
 Look at the floor near the nanosuit and where the walls meet.
