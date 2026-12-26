@@ -36,7 +36,7 @@ On Linux/macOS, launch `bin/Shadows/Reflective_Shadow_Mapping`.
 | F / V | Toggle panel / cycle overview and individual RSM buffers |
 | H / Esc | Help / exit |
 
-## Lecture 05 walkthrough
+## Walkthrough
 
 1. Inspect the four views in the default panel. The light pass writes depth
    and three color attachments simultaneously using multiple render targets
