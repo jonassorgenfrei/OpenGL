@@ -71,6 +71,7 @@ set(Lighting
     Lights
     Normal_Mapping
     Parallax_Mapping
+    Interior_Mapping
     SSAO
 )
 
