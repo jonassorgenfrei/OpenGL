@@ -1,6 +1,6 @@
 /* 
- *	Screen Space Ambient Occlusion (SSAO)
- *		Occlusion approximation
+ *	Point shadows
+ *		Compare layered rendering with six separate views of the same scene.
  */
 
 #include <glad/glad.h>
@@ -41,6 +41,10 @@ const unsigned int SCR_HEIGHT = 720;
 
 bool visLight = false;
 bool shadows = true;
+bool layered = true;
+bool pauseLight = false;
+bool g_pressed = false;
+bool p_pressed = false;
 int technic = 0;
 
 bool space_pressed = false;
@@ -48,7 +52,7 @@ bool l_pressed = false;
 bool t_pressed = false;
 
 // camera
-Camera camera(glm::vec3(0.0f, 0.0f, 3.0f));
+Camera camera(glm::vec3(2.5f, 0.0f, 4.5f), glm::vec3(0.0f, 1.0f, 0.0f), -130.0f, 5.0f);
 float lastX = SCR_WIDTH / 2.0;
 float lastY = SCR_HEIGHT / 2.0;
 bool firstMouse = true;
@@ -110,6 +114,8 @@ int main()
 		{"Alt + RMB", "Dolly camera"},
 		{"Mouse wheel", "Zoom camera"},
 		{"Space", "Toggle shadows"},
+		{"G", "Layered / six face passes"},
+		{"P", "Pause / resume light"},
 		{"L", "Show / hide light"},
 		{"T", "Cycle shadow technique"}
 	});
@@ -125,6 +131,7 @@ int main()
 	// ------------------------------------
 	Shader shader(FileSystem::getSamplePath("shader/point_shadows.vert").c_str(), FileSystem::getSamplePath("shader/point_shadows.frag").c_str());
 	Shader simpleDepthShader(FileSystem::getSamplePath("shader/point_shadows_depth.vert").c_str(), FileSystem::getSamplePath("shader/point_shadows_depth.frag").c_str(), FileSystem::getSamplePath("shader/point_shadows_depth.geom").c_str());
+	Shader faceDepthShader(FileSystem::getSamplePath("shader/point_shadows_face.vert").c_str(), FileSystem::getSamplePath("shader/point_shadows_depth.frag").c_str());
 	Shader lightShader(FileSystem::getSamplePath("shader/light.vert").c_str(), FileSystem::getSamplePath("shader/light.frag").c_str());
 	
 	// load models
@@ -156,10 +163,8 @@ int main()
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	// attach (all) depth textures as FBO's depth buffer, since we are going to use a geometry shader 
-	// that allows to render to all faces in a single pass
+	// The depth pass below attaches either the whole cubemap or one face at a time.
 	glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
-	glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthCubemap, 0);
 	glDrawBuffer(GL_NONE); // explicitly tell OpenGL this framebuffer object does not
 	glReadBuffer(GL_NONE); // render to a color buffer
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -173,6 +178,7 @@ int main()
 	// lighting info
 	// -------------
 	glm::vec3 lightPos(0.0f, 0.0f, 0.0f);
+	float lightTime = 0.0f;
 
 	// render loop
 	// -----------
@@ -187,7 +193,9 @@ int main()
 		processInput(window);
 
 		// move light position over time
-		lightPos.z = std::sin(glfwGetTime() * 0.5) * 3.0;
+		if (!pauseLight)
+			lightTime += deltaTime;
+		lightPos.z = std::sin(lightTime * 0.5f) * 3.0f;
 
 		// render
 		// ------
@@ -223,13 +231,30 @@ int main()
 		// --------------------------------
 		glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
 		glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+		Shader &depthShader = layered ? simpleDepthShader : faceDepthShader;
+		depthShader.use();
+		depthShader.setFloat("far_plane", far_plane);
+		depthShader.setVec3("lightPos", lightPos);
+		if (layered)
+		{
+			// One scene pass. The geometry shader selects the destination face with gl_Layer.
+			glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, depthCubemap, 0);
 			glClear(GL_DEPTH_BUFFER_BIT);
-			simpleDepthShader.use();
 			for (unsigned int i = 0; i < 6; ++i)
-				simpleDepthShader.setMat4("shadowMatrices[" + std::to_string(i) + "]", shadowTransforms[i]);
-			simpleDepthShader.setFloat("far_plane", far_plane);
-			simpleDepthShader.setVec3("lightPos", lightPos);
-			renderScene(simpleDepthShader);
+				depthShader.setMat4("shadowMatrices[" + std::to_string(i) + "]", shadowTransforms[i]);
+			renderScene(depthShader);
+		}
+		else
+		{
+			// Six scene passes. Attach and clear each face before drawing its view.
+			for (unsigned int i = 0; i < 6; ++i)
+			{
+				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, depthCubemap, 0);
+				glClear(GL_DEPTH_BUFFER_BIT);
+				depthShader.setMat4("shadowMatrix", shadowTransforms[i]);
+				renderScene(depthShader);
+			}
+		}
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
 		// 2. render scene as normal
@@ -440,6 +465,23 @@ void processInput(GLFWwindow *window)
 	{
 		l_pressed = false;
 	}
+
+	if (glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS && !g_pressed)
+	{
+		layered = !layered;
+		std::cout << (layered ? "Layered geometry shader" : "Six cubemap face passes") << std::endl;
+		g_pressed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_G) == GLFW_RELEASE)
+		g_pressed = false;
+
+	if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS && !p_pressed)
+	{
+		pauseLight = !pauseLight;
+		p_pressed = true;
+	}
+	if (glfwGetKey(window, GLFW_KEY_P) == GLFW_RELEASE)
+		p_pressed = false;
 
 	if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS) {
 		t_pressed = true;
