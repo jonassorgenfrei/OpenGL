@@ -3,12 +3,12 @@ out vec4 FragColor;
 
 in VS_OUT {
 	vec2 TexCoords;
-	vec3 TangentRay;
+	vec3 Ray;
 } fs_in;
 
-uniform sampler2D wallMap;
+uniform sampler2D interiorMap;
 uniform sampler2D woodMap;
-uniform sampler2D pictureMap;
+uniform bool background;
 uniform bool interiorMapping;
 uniform float roomDepth;
 
@@ -43,58 +43,65 @@ vec3 IntersectRoom(vec2 window, vec3 ray, out vec3 normal)
 	return origin + first * ray;
 }
 
+// The atlas contains three rows of three wall textures, starting at the top left.
 vec3 InteriorColor(vec3 hit, vec3 normal, vec2 cell)
 {
 	// Drop the coordinate that is constant on the selected plane.
 	vec2 uv = hit.xy;
 	if (normal.x != 0.0)
+	{
 		uv = vec2(-hit.z / roomDepth, hit.y);
+		if (normal.x < 0.0)
+			uv.x = 1.0 - uv.x;
+	}
 	else if (normal.y != 0.0)
 		uv = vec2(hit.x, -hit.z / roomDepth);
 
-	// A window keeps its color and decoration as the camera moves.
-	float room = mod(3.0 * cell.x + 2.0 * cell.y, 7.0);
-	vec3 tint = room < 3.0 ? vec3(1.0, 0.76, 0.48) : vec3(0.54, 0.81, 1.0);
-	// Sample before branching so neighboring fragments can provide
-	// texture coordinate derivatives for mipmap selection.
-	vec3 plaster = texture(wallMap, uv).rgb;
-	vec3 wood = texture(woodMap, normal.y > 0.0 ? uv : uv.yx).rgb;
-	vec2 center = vec2(0.40 + 0.035 * room, 0.58);
-	vec2 picture = (uv - center) / vec2(0.48, 0.32);
-	vec3 landscape = texture(pictureMap, vec2(0.5 + picture.x, 0.5 - picture.y)).rgb;
-
-	vec3 color = tint * (0.55 + 0.65 * plaster);
-	if (normal.y > 0.0)
-		color = wood;
-	else if (normal.y < 0.0)
-		color *= 0.85;
-	else
+	// Keep each room fixed to its cell. Give its left and right walls
+	// different furnishings from the wall directly opposite the window.
+	float room = mod(2.0 * cell.x + 5.0 * cell.y, 9.0);
+	float wall = room;
+	if (normal.x != 0.0)
 	{
-		// Wood paneling and a framed landscape make the displacement
-		// of the back wall easy to follow when rotating the facade.
-		if (uv.y < 0.24)
-			color = wood * 0.8;
-		if (normal.z > 0.0)
-		{
-			float edge = max(abs(picture.x), abs(picture.y));
-			if (edge < 0.56)
-				color = vec3(0.16, 0.10, 0.07);
-			if (edge < 0.5)
-				color = landscape;
-		}
-		else
-			color *= 0.66;
+		// Bookshelves, doors and fireplaces sit flush against a side wall.
+		const float sideWalls[4] = float[4](1.0, 3.0, 6.0, 8.0);
+		int side = int(mod(room + normal.x, 4.0));
+		if (sideWalls[side] == room)
+			side = (side + 1) % 4;
+		wall = sideWalls[side];
 	}
+	vec2 tile = vec2(mod(wall, 3.0), floor(wall / 3.0));
+	// Inset the lookup to avoid sampling the adjacent tile.
+	vec2 atlasUV = (tile + mix(vec2(0.01), vec2(0.99), vec2(uv.x, 1.0 - uv.y))) / 3.0;
+	vec3 color = texture(interiorMap, atlasUV).rgb;
+	vec3 floorColor = texture(woodMap, uv).rgb;
+
+	if (normal.y > 0.0)
+		color = floorColor * 0.72;
+	else if (normal.y < 0.0)
+		color = vec3(0.57, 0.55, 0.52);
+	else if (normal.x != 0.0)
+		color *= 0.78;
 
 	// Approximate the darker corners where two surfaces meet.
 	vec2 margin = min(uv, 1.0 - uv);
-	color *= 0.65 + 0.35 * smoothstep(0.0, 0.17, min(margin.x, margin.y));
-
-	return color * (room == 1.0 || room == 5.0 ? 0.48 : 1.0);
+	color *= 0.58 + 0.42 * smoothstep(0.0, 0.20, min(margin.x, margin.y));
+	vec3 light = mod(room, 2.0) == 0.0 ? vec3(1.1, 1.0, 0.9) : vec3(0.69, 0.79, 0.94);
+	return color * light;
 }
 
 void main()
 {
+	if (background)
+	{
+		float height = normalize(fs_in.Ray).y;
+		vec3 horizon = vec3(0.82, 0.91, 0.96);
+		vec3 sky = mix(horizon, vec3(0.36, 0.53, 0.76), smoothstep(0.0, 0.45, height));
+		vec3 ground = vec3(0.42, 0.41, 0.39);
+		FragColor = vec4(mix(ground, sky, smoothstep(-0.035, 0.01, height)), 1.0);
+		return;
+	}
+
 	vec2 cell = floor(fs_in.TexCoords);
 	vec2 window = fract(fs_in.TexCoords);
 
@@ -102,18 +109,14 @@ void main()
 	vec3 normal = vec3(0.0, 0.0, 1.0);
 	vec3 hit = vec3(window, -roomDepth);
 	if (interiorMapping)
-		hit = IntersectRoom(window, fs_in.TangentRay, normal);
+		hit = IntersectRoom(window, fs_in.Ray, normal);
 
 	vec3 interior = InteriorColor(hit, normal, cell);
 
-	// Keep the facade and window frames on the actual triangle surface.
+	// Only the thin dividers between rooms lie on the facade.
 	vec2 border = min(window, 1.0 - window);
 	float edge = min(border.x, border.y);
-	vec3 color = 0.58 * texture(wallMap, fs_in.TexCoords).rgb;
-	if (edge > 0.07)
-		color = vec3(0.09, 0.12, 0.15);
-	if (edge > 0.095 && abs(window.y - 0.78) > 0.009)
-		color = interior;
-
-	FragColor = vec4(color, 1.0);
+	float width = fwidth(edge);
+	float opening = smoothstep(0.006 - 0.5 * width, 0.006 + 0.5 * width, edge);
+	FragColor = vec4(mix(vec3(0.09, 0.07, 0.06), interior, opening), 1.0);
 }

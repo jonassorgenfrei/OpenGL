@@ -44,8 +44,8 @@ float lastFrame = 0.0f; // time of last frame
 
 // interior mapping
 bool interiorMapping = true;
-float roomDepth = 0.65f;
-float rotation = glm::radians(22.0f);
+float roomDepth = 0.85f;
+float rotation = glm::radians(-24.0f);
 unsigned int quadVAO = 0;
 unsigned int quadVBO = 0;
 
@@ -112,14 +112,12 @@ int main()
 
 	// load textures
 	// -------------
-	unsigned int wall = loadTexture(FileSystem::getPath("content/images/wall.jpg").c_str());
+	unsigned int interior = loadTexture(FileSystem::getPath("content/images/interior.jpg").c_str());
 	unsigned int wood = loadTexture(FileSystem::getPath("content/images/wood.png").c_str());
-	unsigned int picture = loadTexture(FileSystem::getPath("content/images/skybox/right.jpg").c_str());
 
 	shader.use();
-	shader.setInt("wallMap", 0);
+	shader.setInt("interiorMap", 0);
 	shader.setInt("woodMap", 1);
-	shader.setInt("pictureMap", 2);
 
 	// render loop
 	// -----------
@@ -146,17 +144,20 @@ int main()
 		shader.use();
 		shader.setMat4("projection", projection);
 		shader.setMat4("view", camera.GetViewMatrix());
+		// Draw the sky and ground first, then reuse the quad for the facade.
+		shader.setBool("background", true);
+		drawPlane();
+
 		shader.setMat4("model", model);
 		shader.setVec3("viewPos", camera.Position);
 		shader.setBool("interiorMapping", interiorMapping);
 		shader.setFloat("roomDepth", roomDepth);
 
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, wall);
+		glBindTexture(GL_TEXTURE_2D, interior);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, wood);
-		glActiveTexture(GL_TEXTURE2);
-		glBindTexture(GL_TEXTURE_2D, picture);
+		shader.setBool("background", false);
 		drawPlane();
 
 		sample_help::render(0, {
@@ -167,8 +168,8 @@ int main()
 
 	glDeleteVertexArrays(1, &quadVAO);
 	glDeleteBuffers(1, &quadVBO);
-	unsigned int textures[] = { wall, wood, picture };
-	glDeleteTextures(3, textures);
+	unsigned int textures[] = { interior, wood };
+	glDeleteTextures(2, textures);
 	glDeleteProgram(shader.ID);
 
 	sample_help::shutdown();
@@ -307,7 +308,10 @@ unsigned int loadTexture(char const *path)
 		}
 
 		glBindTexture(GL_TEXTURE_2D, textureID);
+		// RGB rows in the interior atlas are not a multiple of four bytes.
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 		glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, dataFormat, GL_UNSIGNED_BYTE, data);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 		glGenerateMipmap(GL_TEXTURE_2D);
 
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, internalFormat == GL_RGBA ? GL_CLAMP_TO_EDGE : GL_REPEAT);
