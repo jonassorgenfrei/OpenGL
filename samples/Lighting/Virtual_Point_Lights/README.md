@@ -1,8 +1,6 @@
 # Virtual Point Lights (Instant Radiosity)
 
 Run the `Virtual_Point_Lights` target with OpenGL 4.1.
-This example follows the **Virtual Point Lights (Instant Radiosity)** slide in
-chapter 5, *Globale Beleuchtungsphaenomene*.
 
 ## What to look for
 
