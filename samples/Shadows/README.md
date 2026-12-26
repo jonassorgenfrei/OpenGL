@@ -24,7 +24,8 @@ The example exposes how cascade placement distributes shadow-map detail across n
 ## [Point Shadows](Point_Shadows/)
 
 Renders omnidirectional shadows from a point light using a depth cubemap.
-A geometry shader sends scene triangles to the six cubemap faces in the depth pass.
+G switches between one layered geometry shader pass and six individual face passes.
+Press P to pause the moving light before switching. Both paths use the same six views.
 The lighting pass compares the light-to-fragment distance with the stored depth.
 Several shadow sampling techniques allow unfiltered and filtered results to be compared.
 Space toggles shadows, T cycles techniques, and L toggles the visible light marker.
@@ -35,8 +36,10 @@ The example demonstrates shadow coverage in every direction around a local light
 Implements a two-pass shadow map for a scene containing a floor and cubes.
 The first pass renders scene depth from the light's viewpoint into a texture.
 The second pass transforms fragments into light space and compares their depths with that map.
-Alternative sampling techniques demonstrate changes in shadow-edge appearance.
-D toggles debug output, T cycles techniques, and P changes the peter-panning option.
+T cycles raw depth, biased depth, manual 3x3 PCF, hardware-filtered 3x3 PCF and PCSS (default).
+Use Left/Right to change light width and Down/Up to move the middle cube away from or toward the light.
+Compare the widening penumbra under the raised cube with the contact shadow at the floor.
+C projects a window cookie, D shows raw depth, P toggles front-face culling and W toggles wireframe.
 The example makes depth bias, shadow-map sampling, and light-space projection visible in one scene.
 
 ## [Shadow Volumes](Shadow_Volumes/)

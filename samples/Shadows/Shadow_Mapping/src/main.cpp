@@ -1,6 +1,6 @@
 /* 
  *	Shadow mapping
- *		Render Screne from the light's point of view
+ *		Render scene from the light's point of view
  *		Store depthvalues in a texture (depth map/shadow map)
  *
  *		2 passes
@@ -47,6 +47,11 @@ const unsigned int SCR_HEIGHT = 720;
 const unsigned int SHADOW_WIDTH = 1024 / 2, SHADOW_HEIGHT = 1024 / 2;
 //const unsigned int SHADOW_WIDTH = 1024*2, SHADOW_HEIGHT = 1024*2;
 
+const float lightFrustumWidth = 9.0f;
+float lightWidth = 1.0f;
+float blockerHeight = 1.5f;
+bool cookie = false;
+bool c_pressed = false;
 bool d_pressed = false;
 bool p_pressed = false;
 bool w_pressed = false;
@@ -55,10 +60,10 @@ bool t_pressed = false;
 bool debug = false;
 bool peterPanning = true;
 bool wireframe = false;
-int technic = 0;
+int technic = 4;
 
 // camera
-Camera camera(glm::vec3(0.0f, 0.0f, 3.0f));
+Camera camera(glm::vec3(0.0f, 4.0f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -30.0f);
 float lastX = SCR_WIDTH / 2.0;
 float lastY = SCR_HEIGHT / 2.0;
 bool firstMouse = true;
@@ -125,7 +130,10 @@ int main()
 		{"D", "Show / hide shadow map"},
 		{"P", "Toggle peter-panning fix"},
 		{"W", "Toggle wireframe"},
-		{"T", "Cycle shadow technique"}
+		{"T", "Raw / bias / PCF / hardware PCF / PCSS"},
+		{"Left / Right", "Decrease / increase light width"},
+		{"Down / Up", "Lower / raise center cube"},
+		{"C", "Toggle projected light cookie"}
 	});
 
 	// configure global OpenGL state
@@ -191,6 +199,18 @@ int main()
 	float borderColor[] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
 	
+	// Read the same depth map in two ways. Unit 1 keeps the original nearest depth
+	// samples for manual PCF and blocker search. Only unit 2 filters comparisons.
+	unsigned int comparisonSampler;
+	glGenSamplers(1, &comparisonSampler);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+	glSamplerParameteri(comparisonSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+	glSamplerParameterfv(comparisonSampler, GL_TEXTURE_BORDER_COLOR, borderColor);
+
 	// attach depth texture as FBO
 	glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
@@ -204,6 +224,8 @@ int main()
 	shadowShader.use();
 	shadowShader.setInt("diffuseTexture", 0);
 	shadowShader.setInt("shadowMap", 1);
+	shadowShader.setInt("filteredShadowMap", 2);
+	shadowShader.setFloat("lightFrustumWidth", lightFrustumWidth);
 	debugDepthQuad.use();
 	debugDepthQuad.setInt("depthMap", 0);
 
@@ -232,9 +254,9 @@ int main()
 		glm::mat4 lightProjection, lightView;
 		glm::mat4 lightSpaceMatrix;
 
-		float near_plane = 1.0f, far_plane = 7.5f;
-		lightProjection = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, near_plane, far_plane);	// orthographic proj. matrix for light src, since all light rays are parallel
-																							// make sure size of the projection frustum correctly contains the objects to be render in the depth map
+		float near_plane = 1.0f, far_plane = 10.0f;
+		float halfWidth = lightFrustumWidth * 0.5f;
+		lightProjection = glm::ortho(-halfWidth, halfWidth, -halfWidth, halfWidth, near_plane, far_plane);
 		//Create view Matrix
 		lightView = glm::lookAt(lightPos, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)	);	// light sourc's position looking at the scene's center
 		//light space transformation matrix (transforms each world-space vector into the space visible from the light source)
@@ -281,11 +303,19 @@ int main()
 		shadowShader.setVec3("lightPos", lightPos);
 		shadowShader.setMat4("lightSpaceMatrix", lightSpaceMatrix);
 		shadowShader.setInt("technic", technic);
+		shadowShader.setFloat("near_plane", near_plane);
+		shadowShader.setFloat("far_plane", far_plane);
+		shadowShader.setFloat("lightWidth", lightWidth);
+		shadowShader.setBool("cookie", cookie);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, woodTexture);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, depthMap);
-		renderScene(shadowShader);	
+		glActiveTexture(GL_TEXTURE2);
+		glBindTexture(GL_TEXTURE_2D, depthMap);
+		glBindSampler(2, comparisonSampler);
+		renderScene(shadowShader);
+		glBindSampler(2, 0);
 		
 		// reset draw mode
 		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
@@ -312,7 +342,8 @@ int main()
 	// optional: de-allocate all resources once they've outlived their purpose:
 	// ------------------------------------------------------------------------
 	glDeleteVertexArrays(1, &planeVAO);
-	glDeleteBuffers(1, &planeVBO);;
+	glDeleteBuffers(1, &planeVBO);
+	glDeleteSamplers(1, &comparisonSampler);
 	
 	// glfw: terminate, clearing all previously allocated GLFW resources.
 	// ------------------------------------------------------------------
@@ -332,7 +363,7 @@ void renderScene(const Shader &shader)
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 	// cubes
 	model = glm::mat4(1.0f);
-	model = glm::translate(model, glm::vec3(0.0f, 1.5f, 0.0));
+	model = glm::translate(model, glm::vec3(0.0f, blockerHeight, 0.0f));
 	model = glm::scale(model, glm::vec3(0.5f));
 	shader.setMat4("model", model);
 	renderCube();
@@ -497,18 +528,31 @@ void processInput(GLFWwindow *window)
 		w_pressed = false;
 	}
 
+	if (glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS)
+		c_pressed = true;
+	if (glfwGetKey(window, GLFW_KEY_C) == GLFW_RELEASE && c_pressed)
+	{
+		cookie = !cookie;
+		c_pressed = false;
+	}
+
+	// The cube has half extent 0.5 and rests on the floor at height 0.
+	if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+		blockerHeight = glm::max(0.0f, blockerHeight - deltaTime);
+	if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+		blockerHeight = glm::min(2.5f, blockerHeight + deltaTime);
+	if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+		lightWidth = glm::max(0.0f, lightWidth - deltaTime);
+	if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+		lightWidth = glm::min(2.0f, lightWidth + deltaTime);
+
 	if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS) {
 		t_pressed = true;
 	}
 	if (glfwGetKey(window, GLFW_KEY_T) == GLFW_RELEASE && t_pressed) {
-		technic += 1;
-		technic = technic % 3;
-		if (technic == 0)
-			std::cout << "default shadow" << std::endl;
-		else if (technic == 1)
-			std::cout << "biased shadow" << std::endl;
-		if (technic == 2)
-			std::cout << "pcf shadow" << std::endl;
+		const char *techniques[] = { "Raw depth", "Biased depth", "Manual PCF", "Hardware PCF", "PCSS" };
+		technic = (technic + 1) % 5;
+		std::cout << techniques[technic] << std::endl;
 		t_pressed = false;
 	}
 
