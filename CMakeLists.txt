@@ -66,6 +66,7 @@ set(Lighting
     Forward_Plus
     Gamma_Correction
     Gooch_Model
+    Cel_Shading
     HDR
     Lights
     Normal_Mapping
