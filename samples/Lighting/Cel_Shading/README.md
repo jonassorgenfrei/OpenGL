@@ -29,5 +29,4 @@ on its surface. Then add the two steps from the lecture back one at a time.
 
 ## References
 
-- Special Effects und Shaderprogrammierung, chapter 06, Post Processing, *Cel Shading*
 - [Paul's Projects – Cel Shading](https://www.paulsprojects.net/opengl/celshading/celshading.html)
