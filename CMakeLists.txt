@@ -84,6 +84,7 @@ set(Model
 set(PBR
     Lighting
     Diffuse_irradiance
+    Spherical_Harmonics
     Specular_IBL
 )
 
