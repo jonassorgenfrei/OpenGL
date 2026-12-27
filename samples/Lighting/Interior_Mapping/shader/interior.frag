@@ -8,7 +8,6 @@ in VS_OUT {
 
 uniform sampler2D interiorMap;
 uniform sampler2D woodMap;
-uniform bool background;
 uniform bool interiorMapping;
 uniform float roomDepth;
 
@@ -92,16 +91,6 @@ vec3 InteriorColor(vec3 hit, vec3 normal, vec2 cell)
 
 void main()
 {
-	if (background)
-	{
-		float height = normalize(fs_in.Ray).y;
-		vec3 horizon = vec3(0.82, 0.91, 0.96);
-		vec3 sky = mix(horizon, vec3(0.36, 0.53, 0.76), smoothstep(0.0, 0.45, height));
-		vec3 ground = vec3(0.42, 0.41, 0.39);
-		FragColor = vec4(mix(ground, sky, smoothstep(-0.035, 0.01, height)), 1.0);
-		return;
-	}
-
 	vec2 cell = floor(fs_in.TexCoords);
 	vec2 window = fract(fs_in.TexCoords);
 

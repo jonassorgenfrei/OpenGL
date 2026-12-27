@@ -144,10 +144,6 @@ int main()
 		shader.use();
 		shader.setMat4("projection", projection);
 		shader.setMat4("view", camera.GetViewMatrix());
-		// Draw the sky and ground first, then reuse the quad for the facade.
-		shader.setBool("background", true);
-		drawPlane();
-
 		shader.setMat4("model", model);
 		shader.setVec3("viewPos", camera.Position);
 		shader.setBool("interiorMapping", interiorMapping);
@@ -157,7 +153,6 @@ int main()
 		glBindTexture(GL_TEXTURE_2D, interior);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, wood);
-		shader.setBool("background", false);
 		drawPlane();
 
 		sample_help::render(0, {
