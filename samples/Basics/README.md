@@ -53,6 +53,17 @@ The fragment shader combines the images using a mixing uniform.
 The texture setup includes repeat wrapping, linear filtering, and mipmap generation.
 Use Up and Down to change the blend, R to reset it, and H to show keyboard help.
 
+## [Texture Sampling](Texture_Sampling/)
+
+Compares four lookups on the same brick wall and mip chain. Requires OpenGL 4.3 for texture views.
+On the left, press Left twice to reduce the gradient scale from 4 to 1.
+The explicit gradients in `textureGrad` now match the implicit gradients in `texture`.
+On the right, `textureLod` blends levels 3 and 4 at the default LOD of 3.5 with trilinear filtering.
+`texelFetch` reads a single texel from level 3 regardless of the sampler's filter.
+Press F to switch between nearest and trilinear sampler objects.
+Press V to toggle a texture view that exposes source levels 2-5 as levels 0-3.
+Use Up/Down for half-level LOD steps, Left/Right for gradient scale, R to reset, and H for help.
+
 ## [Texture Compression](Texture_Compression/)
 
 Compares a real landscape photograph against DXT1/BC1, DXT3/BC2, DXT5/BC3,
