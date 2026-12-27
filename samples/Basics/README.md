@@ -1,6 +1,6 @@
 # Basic Examples
 
-These examples introduce shaders, textures, transformations, cameras, and text rendering.
+These examples introduce shaders, procedural patterns, textures, transformations, cameras, and text rendering.
 Each example is a separate executable with its own source and shader files.
 The texture lessons share context/window setup from `include/modules/window.h`
 and frame-based keyboard input from `include/modules/sample_input.h`. They reuse
@@ -9,13 +9,30 @@ render-state changes, and draw calls stay explicit in the samples.
 
 ## [Noise](Noise/)
 
-Compares value noise, Perlin gradient noise, fractal Perlin noise (fBm), and
-temporally coherent animated 3D Perlin noise in a fragment shader.
-The modes expose how corner values differ from corner gradients and how multiple
-octaves add detail at progressively smaller scales.
-Animation uses time as the third noise coordinate, so the pattern evolves instead
-of sliding across the screen.
-Use 1-4 to select a mode, Up/Down to change scale, Space to pause, and H for help.
+Modes 1 and 2 compare interpolated corner values with Perlin gradients.
+Mode 3 layers several octaves of Perlin noise to approximate fractional Brownian
+motion (fBm). Each octave adds finer detail at a lower amplitude.
+Mode 4 uses time as a third Perlin coordinate so the pattern evolves in place.
+
+Mode 5 shows Worley noise. Each pixel measures its distance to the nearest
+feature point. Compare modes 3 and 6 at the same scale to see domain warping.
+Mode 6 uses two fBm samples to shift the coordinates before evaluating fBm again.
+Mode 7 stretches and scrolls the noise upward to animate fire, with a second
+layer bending the flames.
+Use 1-7 to select a mode, Up/Down to change scale, Space to pause or resume
+animation, R to reset, and H for help.
+
+## [Fractals](Fractals/)
+
+Explores the Mandelbrot and Julia sets by iterating `z = z^2 + c` in the
+complex plane. In the Mandelbrot view, each pixel supplies `c` and `z` starts
+at zero. In the Julia view, each pixel supplies the initial `z` and `c` stays
+fixed at `-0.8 + 0.156i`.
+Color shows how quickly the orbit escapes a circle of radius two. Zoom in
+near a boundary and increase the iteration limit to see which dark pixels
+escape after more steps.
+Use 1 for Mandelbrot, 2 for Julia, WASD to pan, Up/Down to zoom, Left/Right
+to decrease or increase the iteration limit, R to reset the view, and H for help.
 
 ## [Transformation](Transformation/)
 
