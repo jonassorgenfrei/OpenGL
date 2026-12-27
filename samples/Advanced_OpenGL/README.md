@@ -154,6 +154,15 @@ Alternating framebuffer targets hold the depth and color information needed for 
 The peeled layers are accumulated and composited with the opaque scene.
 The arrow keys adjust the peeling-pass count, allowing quality and rendering cost to be compared.
 
+## [Order Independent Transparency Dual Depth Peeling](Order_Independent_Transparency_Dual_Depth_Peeling/)
+
+Uses the same overlapping quads as the classic depth peeling example.
+A setup pass finds the nearest and farthest visible transparent depths at each pixel.
+Each iteration peels both ends of that interval and narrows it for the next pass.
+Separate color buffers accumulate the front and back layers in opposite depth orders.
+A fullscreen pass combines both sets of layers with the opaque scene.
+The Up and Down keys adjust the iteration count one step at a time.
+
 ## [Order Independent Transparency Weighted Blended](Order_Independent_Transparency_Weighted_Blended/)
 
 Approximates order-independent transparency without sorting transparent geometry.
