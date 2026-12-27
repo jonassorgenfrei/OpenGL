@@ -55,14 +55,11 @@ Use Up and Down to change the blend, R to reset it, and H to show keyboard help.
 
 ## [Texture Sampling](Texture_Sampling/)
 
-Compares four lookups on the same brick wall and mip chain. Requires OpenGL 4.3 for texture views.
-On the left, press Left twice to reduce the gradient scale from 4 to 1.
-The explicit gradients in `textureGrad` now match the implicit gradients in `texture`.
-On the right, `textureLod` blends levels 3 and 4 at the default LOD of 3.5 with trilinear filtering.
-`texelFetch` reads a single texel from level 3 regardless of the sampler's filter.
-Press F to switch between nearest and trilinear sampler objects.
-Press V to toggle a texture view that exposes source levels 2-5 as levels 0-3.
-Use Up/Down for half-level LOD steps, Left/Right for gradient scale, R to reset, and H for help.
+Compares four ways to sample the same brick wall texture.
+Side-by-side panels show implicit mip selection, explicit LOD, custom gradients, and unfiltered texel access.
+Sampler objects switch between nearest and trilinear filtering.
+An OpenGL 4.3 texture view restricts the visible mip levels to a subset of the original chain.
+Use Up/Down for LOD, Left/Right for gradient scale, F for filtering, V for the view, R to reset, and H for help.
 
 ## [Texture Compression](Texture_Compression/)
 
