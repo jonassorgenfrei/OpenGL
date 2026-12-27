@@ -122,6 +122,14 @@ The effect changes with the viewing angle, creating the impression of relief on 
 Press Q or E to adjust the height scale and W to toggle wireframe rendering.
 The example contrasts texture-coordinate displacement with actually adding mesh geometry.
 
+## [Interior Mapping](Interior_Mapping/)
+
+Simulates furnished rooms behind the windows of a flat facade.
+Rotate the facade and toggle interior mapping to see how the visible walls
+change with the viewing angle.
+
+See [controls and references](Interior_Mapping/README.md).
+
 ## [SSAO](SSAO/)
 
 Approximates ambient occlusion using LearnOpenGL hemisphere sampling by default.
