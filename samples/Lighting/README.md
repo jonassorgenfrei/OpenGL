@@ -125,10 +125,11 @@ The example contrasts texture-coordinate displacement with actually adding mesh 
 ## [Interior Mapping](Interior_Mapping/)
 
 Simulates furnished rooms behind the windows of a flat facade.
-Rotate the facade and toggle interior mapping to see how the visible walls
-change with the viewing angle.
-
-See [controls and references](Interior_Mapping/README.md).
+The vertex shader transforms the view ray into tangent space.
+The fragment shader traces the ray through each window to the first surface of a virtual room.
+The hit point determines the texture coordinates, and each window selects furnishings from a texture atlas.
+Use the left and right arrow keys to rotate the facade and Q or E to adjust room depth.
+Press I to compare interior mapping with a flat texture at the same viewing angle.
 
 ## [SSAO](SSAO/)
 
