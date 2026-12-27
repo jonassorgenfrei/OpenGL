@@ -51,6 +51,7 @@ set(Basics
     Shader
     Text
     Texture_Basics
+    Texture_Sampling
     Texture_AtlasArray
     Texture_Compression
     Texture_VirtualTexturing
