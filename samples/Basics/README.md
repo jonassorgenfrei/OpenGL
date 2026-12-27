@@ -53,6 +53,14 @@ The fragment shader combines the images using a mixing uniform.
 The texture setup includes repeat wrapping, linear filtering, and mipmap generation.
 Use Up and Down to change the blend, R to reset it, and H to show keyboard help.
 
+## [Texture Sampling](Texture_Sampling/)
+
+Compares four ways to sample the same brick wall texture.
+Side-by-side panels show implicit mip selection, explicit LOD, custom gradients, and unfiltered texel access.
+Sampler objects switch between nearest and trilinear filtering.
+An OpenGL 4.3 texture view restricts the visible mip levels to a subset of the original chain.
+Use Up/Down for LOD, Left/Right for gradient scale, F for filtering, V for the view, R to reset, and H for help.
+
 ## [Texture Compression](Texture_Compression/)
 
 Compares a real landscape photograph against DXT1/BC1, DXT3/BC2, DXT5/BC3,
