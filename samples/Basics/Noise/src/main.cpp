@@ -1,11 +1,11 @@
 /*
     Procedural noise comparison
 
-    Compares interpolated value noise, Perlin gradient noise, layered Perlin
-    noise (fBm), and temporally coherent animated 3D Perlin noise. All variants
-    are evaluated in the fragment shader without reading a noise texture.
-    Use 1-4 to select a variant, Up/Down to change its spatial scale, and Space
-    to pause the animated mode.
+    Compare value and gradient noise with layered and animated Perlin noise.
+    Worley noise measures distances to feature points. Domain warping and fire
+    show two uses of the same fractional Brownian motion (fBm) function.
+    Use 1-7 to select a variant, Up/Down to change its spatial scale, and Space
+    to pause the animation.
 */
 
 #include <glad/glad.h>
@@ -69,6 +69,9 @@ int main()
                                  {"2", "Perlin gradient noise"},
                                  {"3", "Fractal Perlin (fBm)"},
                                  {"4", "Animated 3D Perlin"},
+                                 {"5", "Worley cellular noise"},
+                                 {"6", "Domain warping"},
+                                 {"7", "Animated fire"},
                                  {"Up / Down", "Change spatial scale"},
                                  {"Space", "Pause / resume animation"},
                                  {"R", "Reset sample"},
@@ -161,7 +164,8 @@ int main()
 
 const char* noiseName()
 {
-    constexpr const char* names[] = { "Value", "Perlin", "Fractal Perlin (fBm)", "Animated 3D Perlin" };
+    constexpr const char* names[] = { "Value", "Perlin", "Fractal Perlin (fBm)", "Animated 3D Perlin",
+                                      "Worley", "Domain warping", "Animated fire" };
     return names[gNoiseType];
 }
 
@@ -172,7 +176,7 @@ void framebufferSizeCallback(GLFWwindow*, int width, int height)
 
 void processInput(float deltaTime)
 {
-    for (int index = 0; index < 4; ++index)
+    for (int index = 0; index < 7; ++index)
     {
         if (sample_input::pressed[GLFW_KEY_1 + index])
             gNoiseType = index;

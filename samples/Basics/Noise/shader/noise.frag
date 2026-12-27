@@ -85,6 +85,8 @@ float perlinNoise(vec3 point)
     return mix(mix(x00, x10, weight.y), mix(x01, x11, weight.y), weight.z) * 0.5 + 0.5;
 }
 
+// Perlin noise is a gradient noise. Layering octaves of it gives us fBm:
+// finer details have a higher frequency and contribute less amplitude.
 float fractalPerlin(vec2 point)
 {
     float sum = 0.0;
@@ -117,6 +119,52 @@ float animatedPerlin(vec2 point, float animationTime)
     return sum / normalization;
 }
 
+float worleyNoise(vec2 point)
+{
+    vec2 cell = floor(point);
+    vec2 local = fract(point);
+
+    // Place one feature point anywhere in each cell. Our own point is at
+    // most sqrt(2) units away. Cells beyond the second ring are at least
+    // two units away, so this search gives the exact nearest distance (F1).
+    float nearestSquared = 2.0;
+    for (int y = -2; y <= 2; ++y)
+    {
+        for (int x = -2; x <= 2; ++x)
+        {
+            vec2 offset = vec2(x, y);
+            vec2 neighbor = cell + offset;
+            vec2 jitter = vec2(hash12(neighbor), hash12(neighbor + vec2(37.0, 19.0)));
+            vec2 toFeature = offset + jitter - local;
+            nearestSquared = min(nearestSquared, dot(toFeature, toFeature));
+        }
+    }
+    return sqrt(nearestSquared);
+}
+
+float warpedPerlin(vec2 point)
+{
+    // Use two offset samples as a displacement vector. Compare with mode 3:
+    // only the coordinates at which we evaluate the final fBm have changed.
+    vec2 displacement = vec2(fractalPerlin(point), fractalPerlin(point + vec2(5.2, 1.3)));
+    return fractalPerlin(point + 4.0 * (displacement - 0.5));
+}
+
+vec3 fire(vec2 point, float height)
+{
+    // Subtracting time from the sample position moves the pattern upwards.
+    // Stretch the details vertically and let a slower layer bend the flames.
+    vec2 flow = point * vec2(1.0, 0.5) - vec2(0.0, time * 1.5);
+    flow.x += 3.0 * (fractalPerlin(flow * 0.5) - 0.5);
+    float heat = 0.85 - height + 3.2 * (fractalPerlin(flow) - 0.5);
+
+    // As the gas rises it cools from yellow through orange to dark red.
+    vec3 color = vec3(0.95, 0.08, 0.01) * smoothstep(0.0, 0.35, heat);
+    color += vec3(0.05, 0.65, 0.03) * smoothstep(0.25, 0.75, heat);
+    color += vec3(0.0, 0.27, 0.65) * smoothstep(0.65, 1.1, heat);
+    return color;
+}
+
 void main()
 {
     vec2 centered = texCoords - 0.5;
@@ -130,8 +178,17 @@ void main()
         noiseValue = perlinNoise(point);
     else if (noiseType == 2)
         noiseValue = fractalPerlin(point);
-    else
+    else if (noiseType == 3)
         noiseValue = animatedPerlin(point, time * 0.35);
+    else if (noiseType == 4)
+        noiseValue = worleyNoise(point);
+    else if (noiseType == 5)
+        noiseValue = warpedPerlin(point);
+    else
+    {
+        fragColor = vec4(fire(point, texCoords.y), 1.0);
+        return;
+    }
 
     fragColor = vec4(vec3(noiseValue), 1.0);
 }

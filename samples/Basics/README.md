@@ -9,13 +9,19 @@ render-state changes, and draw calls stay explicit in the samples.
 
 ## [Noise](Noise/)
 
-Compares value noise, Perlin gradient noise, fractal Perlin noise (fBm), and
-temporally coherent animated 3D Perlin noise in a fragment shader.
-The modes expose how corner values differ from corner gradients and how multiple
-octaves add detail at progressively smaller scales.
-Animation uses time as the third noise coordinate, so the pattern evolves instead
-of sliding across the screen.
-Use 1-4 to select a mode, Up/Down to change scale, Space to pause, and H for help.
+Compares value noise, Perlin gradient noise, and Worley cellular noise in a fragment shader.
+Layering several octaves of Perlin noise (fBm) adds detail at progressively smaller scales.
+Animated 3D Perlin noise uses time as the third coordinate.
+Domain warping uses fBm to displace sample coordinates, while animated fire uses it to shape rising flames.
+Use 1-7 to select a mode, Up/Down to change scale, Space to pause, and H for help.
+
+## [Fractals](Fractals/)
+
+Renders the Mandelbrot and Julia sets in a fragment shader.
+Both sets use the same quadratic equation in the complex plane.
+Each pixel determines the constant for the Mandelbrot set or the starting value for the Julia set.
+The color shows how quickly the sequence escapes.
+Use 1 and 2 to switch sets, WASD to pan, Up/Down to zoom, Left/Right to adjust the iteration limit, and H for help.
 
 ## [Transformation](Transformation/)
 
